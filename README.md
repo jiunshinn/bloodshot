@@ -2,7 +2,11 @@
 
 Take a screenshot. Keep it in a corner. Click it only if you want to draw.
 
-![Two screenshots in the bottom right corner of a text editor](docs/stack.png)
+Bloodshot runs locally on Linux, macOS and Windows. It uses Blood and Qt 6.
+
+[![Select an area, open its preview, underline a task and return to the corner](docs/demo.gif)](docs/bloodshot.mp4)
+
+[Watch the full demo (MP4)](docs/bloodshot.mp4)
 
 ## Capture
 
@@ -14,6 +18,8 @@ Press **Esc** to cancel. The app returns you to your work.
 - Drag a preview to another corner. The whole stack moves with it.
 - You can also right-click a preview and select **Preview corner**. Bloodshot remembers this choice.
 - Use the mouse wheel or click the counter to reach older screenshots.
+
+![Bloodshot shows two screenshots and quick actions in the bottom right corner](docs/stack.png)
 
 The newest screenshot sits nearest the chosen corner. The default is bottom right.
 Previews stay until you dismiss them or quit. Bloodshot hides them during the next capture.
