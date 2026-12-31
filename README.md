@@ -73,3 +73,7 @@ On Windows, use `blood build --release -o bloodshot.exe` and run `.\bloodshot.ex
 Assign a desktop shortcut to the full path of the executable.
 
 [Design and source research](docs/architecture.md) · [Test results](docs/verification.md)
+
+## License
+
+Bloodshot uses the [MIT License](LICENSE).
