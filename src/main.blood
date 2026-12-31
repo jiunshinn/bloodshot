@@ -1,75 +1,86 @@
 namespace bloodshot
 
-priv fn error_line(text: str) -> u8 needs { std.sys.Stdio } {
-    std.sys.Stdio.eprintln("Bloodshot  $text")
+priv fn fail_msg(s: str) -> u8 needs { std.sys.Stdio } {
+    std.sys.Stdio.eprintln("Bloodshot  $s")
     1
 }
 
-priv fn export_image(s: Shot, mode: i32, path: str) -> i32 needs { Desktop } {
-    let output = flatten(s)
-    if output < 0 { return -1 }
-    defer Desktop.release(output)
-    let size = dimensions(s,if mode == 3 { 0 } else { s.output_width })
-    if Desktop.output(output, mode, path, size.w.to_i32(), size.h.to_i32()) < 0 { return -1 }
-    output
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdio } {
+    let args = std.os.args()
+    if args.len() == 1 && args[0] == "--version" {
+        std.sys.Stdio.eprintln("Bloodshot 0.3.0")
+        return 0
+    }
+    if args.len() == 1 && (args[0] == "--help" || args[0] == "-h") {
+        std.sys.Stdio.eprintln("bloodshot [--area | --screen | --corner POSITION | -o FILE.png]")
+        std.sys.Stdio.eprintln("Positions are top-left, top-right, bottom-left and bottom-right.")
+        std.sys.Stdio.eprintln("Drag an area or press Enter for the screen. Press Esc to cancel.")
+        return 0
+    }
+    if !valid_args(args) { return fail_msg("Invalid arguments. Run bloodshot --help.") }
+    if std.os.target() is .MacOs { provide { Mac } { return macos(args) } }
+    if std.os.target() is .Windows { provide { Win } { return windows(args) } }
+    provide { std.Unsafe, X, Portal } { linux(args) }
 }
 
-// Only interactive capture requests can join another instance. A command with
-// file arguments or transformations owns its own source and destinations.
-priv fn session_kind(o: Options) -> i32 {
-    if o.output.is_some() { return if mode_for(o) == 0 { -1 } else { -2 } }
-    if o.edit { return if mode_for(o) == 0 { -1 } else { -2 } }
-    if o.file.is_some() || o.paste || o.ocr || o.pin || o.trim || o.crop.is_some()
-       || o.width.is_some() || !o.redact.is_empty() || !o.append.is_empty() {
-        return if mode_for(o) == 0 { -3 } else { -2 }
+priv fn store_image(s: Session) -> bool needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Stdio } {
+    let home = std.sys.home_dir() ?? "."
+    let dir = std.sys.Env.var("BLOODSHOT_DIR") ?? std.path.join(home,"Pictures")
+    let path = std.path.join(dir,"Bloodshot-${std.sys.Clock.wall().ns}.png")
+    let ok = try std.sys.Fs.make_dir_all(dir)
+    if ok.is_ok() && save(flatten(s.shots[s.current]),path) {
+        std.sys.Stdio.eprintln("Saved $path")
+        return true
     }
-    if o.sample { return 4 }
-    mode_for(o)
+    std.sys.Stdio.eprintln("Cannot save $path")
+    false
+}
+priv fn corner_id(name: str) -> i32 {
+    match name {
+        "top-left" => 0, "top-right" => 1, "bottom-left" => 2, "bottom-right" => 3, _ => -1
+    }
+}
+priv fn key_action(mut s: Session,key: u64,screen: Canvas) -> Action {
+    if key == 0xff1b {
+        if s.mode is .Preview { return .Quit }
+        return back(mut s)
+    }
+    if s.mode is .Select {
+        if key == 51 || key == 0xff0d { return record(mut s,cut(screen,box2(0,0,screen.w,screen.h))) }
+        return .Idle
+    }
+    if key == 115 { return .Save }
+    if key == 99 { return .Copy }
+    if key == 122 { return undo(mut s) }
+    if key == 0xff0d { return back(mut s) }
+    if key == 97 { return .Capture }
+    .Idle
 }
 
-priv fn launch(o: Options) -> u8 needs { Desktop, std.sys.Stdio } {
-    if Desktop.connect() == 0 { return error_line("Build the Bloodshot desktop library with CMake first.") }
-    let options: i32 = (if o.copy { 1 } else { 0 }) + (if o.tray { 2 } else { 0 })
-    let kind = session_kind(o)
-    if kind >= 0 {
-        // Reuse the resident app before loading fonts, plugins or a window system.
-        let forwarded = Desktop.forward(kind,o.delay.to_i32(),preview_corner(o),options)
-        if forwarded == 1 { return 0 }
-        if forwarded < 0 { return error_line("The running capture is busy. Try again.") }
-    }
-    let batch: i32 = if !o.output.is_some() { 0 } else if mode_for(o) == 0 && !o.paste { 2 } else { 1 }
-    if Desktop.open(batch) != 0 { return error_line("Cannot initialize the display. Start a desktop session first.") }
-    defer Desktop.stop()
-    let attach = Desktop.attach(kind,o.delay.to_i32(),preview_corner(o),options)
-    if attach < 0 { return error_line(message()) }
-    if attach == 1 { return 0 }
-    let id = input_id(o)
-    if id < 0 { return error_line(message()) }
-    if id == 0 && mode_for(o) != 0 { return 2 }
-    let shots: Vec<Shot> = []
-    if id > 0 {
-        let shot = new_shot(id, mode_for(o))
-        let problem = prepare(mut shot, o)
-        if !problem.is_empty() { return error_line(problem) }
-        if o.output is .Some(path) {
-            if export_image(shot, 5, path) < 0 { return error_line(message()) }
-            return 0
-        }
-        if o.copy && export_image(shot, 1, "") < 0 { return error_line(message()) }
-        if o.pin && export_image(shot, 2, "") < 0 { return error_line(message()) }
-        if o.ocr && export_image(shot, 3, "") < 0 { return error_line(message()) }
-        shots.push(move shot)
-    }
-    run_desktop(move shots, o)
+priv fn remembered() -> i32 needs { std.sys.Env, std.sys.Fs } {
+    let .Some(base) = std.sys.config_dir() else { return 3 }
+    let data = std.sys.Fs.read_text(std.path.join(base,"bloodshot/corner")) ?? ""
+    let id = corner_id(data)
+    if id < 0 { 3 } else { id }
 }
-
-pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio } {
+priv fn remember(id: i32) needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
+    let .Some(base) = std.sys.config_dir() else { return }
+    let dir = std.path.join(base,"bloodshot")
+    let name = match id { 0 => "top-left", 1 => "top-right", 2 => "bottom-left", _ => "bottom-right" }
     try {
-        let options = cli.parse_versioned<Options>("bloodshot", "0.2.0", std.os.args())?
-        let issue = validate(options)
-        if !issue.is_empty() { return error_line(issue) }
-        provide { Desktop } { launch(options) }
+        std.sys.Fs.make_dir_all(dir)?
+        std.sys.Fs.write_atomic(std.path.join(dir,"corner"),std.bytes.of_str(name))?
     } catch {
-        u => cli.report(u)
+        std.sys.IoError { .. } => std.sys.Stdio.eprintln("Cannot save the preview corner.")
+    }
+}
+
+priv fn valid_args(args: Vec<str>) -> bool {
+    match args.len() {
+        0 => true,
+        1 => args[0] == "--area" || args[0] == "--screen",
+        2 => (args[0] == "--corner" && corner_id(args[1]) >= 0) ||
+            (args[0] == "-o" && !args[1].is_empty()),
+        _ => false
     }
 }

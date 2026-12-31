@@ -1,8 +1,0 @@
-string(RANDOM LENGTH 16 id)
-set(out "${CMAKE_CURRENT_BINARY_DIR}/bloodshot-test-${id}.png")
-execute_process(COMMAND "${APP}" --sample --crop 10,10,36,24 --redact 15,18,5,5 -o "${out}" COMMAND_ERROR_IS_FATAL ANY)
-file(READ "${out}" header LIMIT 24 HEX)
-file(REMOVE "${out}")
-if(NOT header STREQUAL "89504e470d0a1a0a0000000d494844520000002400000018")
-    message(FATAL_ERROR "Expected a 36 by 24 PNG")
-endif()

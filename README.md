@@ -1,66 +1,65 @@
 # Bloodshot
 
-Take a screenshot. Keep it in a corner. Click it only if you want to draw.
+Capture an area. Keep the screenshot in a corner. Click it to draw.
 
-Bloodshot runs locally on Linux, macOS and Windows. It uses Blood and Qt 6.
+Bloodshot runs locally. All application code is Blood. It uses the official Blood `image` package and calls desktop APIs directly.
 
-[![Select an area, open its preview, underline a task and return to the corner](docs/demo.gif)](docs/bloodshot.mp4)
+[![Select an area, underline a task, and add a second screenshot to the stack](docs/demo.gif)](docs/bloodshot.mp4)
 
-[Watch the full demo (MP4)](docs/bloodshot.mp4)
+[Watch the demo (MP4)](docs/bloodshot.mp4)
 
 ## Capture
 
-Start Bloodshot and drag over an area. Release the mouse button to take the screenshot.
-Press **Esc** to cancel. The app returns you to your work.
+Start Bloodshot. Drag across the screen and release the mouse button.
+Press **Enter** to capture the screen or **Esc** to cancel.
 
-- Move the pointer over a preview to **Copy**, **Save**, or **Dismiss** it.
-- Use **+** to capture another area. Use **…** to capture a window or screen.
-- Drag a preview to another corner. The whole stack moves with it.
-- You can also right-click a preview and select **Preview corner**. Bloodshot remembers this choice.
-- Use the mouse wheel or click the counter to reach older screenshots.
+![Two screenshots in the bottom right corner](docs/stack.png)
 
-![Bloodshot shows two screenshots and quick actions in the bottom right corner](docs/stack.png)
+The controls below each preview let you **capture again**, **copy**, **save**, **draw**, or **dismiss**, from left to right.
+Drag a preview to any corner. Bloodshot remembers the position.
 
-The newest screenshot sits nearest the chosen corner. The default is bottom right.
-Previews stay until you dismiss them or quit. Bloodshot hides them during the next capture.
-A session holds up to eight screenshots and 128 million source pixels.
-When it fills up, dismiss an image to make room.
+A stack holds up to eight screenshots. Scroll to see older captures.
+Use **+** for another area. On Linux, you can also run `bloodshot` again while the stack is visible.
 
-## Draw only when needed
+## Draw
 
-Click a screenshot to open the pen. Draw directly on the image. Select **Done** to return to the corner.
-Reopen the image to change or undo your marks. Press **?** in the drawing window to see all shortcuts.
+Click a preview and choose red, blue, or yellow. Drag to draw.
+Select the curved arrow to undo a stroke.
+Select the green check mark to return to the stack.
 
-![A pen underline on the original screenshot](docs/draw.png)
+![A red underline on the captured checklist](docs/draw.png)
 
-**Done** keeps the changes in memory. Use **Save** for a file or **Copy** for the clipboard.
-Bloodshot keeps the original size unless you crop or resize the image.
-Use the solid cover tool (**B**) for private details. Pixelation alone can leave details visible.
+**Save** writes a PNG to your Pictures folder. Set `BLOODSHOT_DIR` to change the folder.
+Bloodshot keeps unsaved previews in memory until you dismiss them or quit.
+Your desktop portal can also create a screenshot file. Your clipboard manager can keep copies.
 
-## Start the app
+## Build
 
-Extract the [desktop package](docs/build.md). Open `Bloodshot.app` on macOS or `bloodshot.exe` on Windows.
-Run `./bloodshot` on Linux. For a source checkout, [install the build tools](docs/build.md#build-from-source) and run `./run.sh`.
+Install [Blood 0.0.28](https://github.com/anomalyco/blood/releases/tag/v0.0.28) and its native build tools.
 
-| Shortcut command | Action |
+| System | Requirements |
 | --- | --- |
-| `bloodshot` | Select an area now. |
-| `bloodshot --window` | Select a window. |
-| `bloodshot --screen` | Capture the screen. |
-| `bloodshot --area --copy` | Also copy this capture. |
-| `bloodshot --tray` | Keep the app ready in the system tray. |
-| `bloodshot --sample` | Try a preview without capturing your desktop. |
+| Linux x64 | X11, GLib and libportal 0.7 or later. Wayland uses the desktop screenshot portal and XWayland for the overlay. |
+| Windows x64 | Windows SDK and the Blood native toolchain. Tests used Wine 10. |
+| macOS 15.2 or later | Xcode command line tools and screen recording permission. The experimental backend captures the primary display. |
 
-Assign your preferred desktop shortcut to the full path of the executable.
-Run the command again to add a capture to the same stack.
-On Windows and X11, press **Space** in the selector to switch between area and window.
-Press **3** there for the screen. macOS and Wayland use system capture controls.
+On Ubuntu 26.04, install the development libraries with `sudo apt install libx11-dev libportal-dev libglib2.0-dev`.
 
-## Local storage
+```sh
+blood build --release -o bloodshot
+./bloodshot
+```
 
-Bloodshot has no account, upload, or analytics service. It keeps the working images in memory.
-It writes a screenshot file only when you save or request an output path.
-Your desktop capture service can create temporary or saved files under its own rules.
-Your system clipboard manager can also keep copies.
+On Windows, use `blood build --release -o bloodshot.exe` and run `.\bloodshot.exe`.
 
-[Setup and platform details](docs/build.md) · [Commands](docs/commands.md) · [Test results](docs/verification.md) · [Blood and desktop code](docs/architecture.md) · [References](docs/references.md) · [Components](docs/components.md)
+| Command | Action |
+| --- | --- |
+| `bloodshot` | Select an area. |
+| `bloodshot --screen` | Put a screen capture in the stack. |
+| `bloodshot --corner top-left` | Choose the preview corner and select an area. |
+| `bloodshot -o capture.png` | Save the screen to a new file and exit. |
+| `bloodshot --help` | Show command options. |
+
+Assign a desktop shortcut to the full path of the executable.
+
+[Design and source research](docs/architecture.md) · [Test results](docs/verification.md)

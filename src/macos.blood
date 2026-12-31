@@ -1,0 +1,326 @@
+namespace bloodshot
+
+@repr(transparent) @derive(Copy)
+priv struct Obj { priv raw: u64 }
+@repr(C) @derive(Copy)
+priv struct MacRect { x: f64, y: f64, w: f64, h: f64 }
+@repr(C) @derive(Copy)
+priv struct MacPoint { x: f64, y: f64 }
+
+priv extern service Mac {
+    @objc("setLayer:") fn set_layer(view: Obj, layer_id: Obj)
+    @objc("makeKeyAndOrderFront:") fn focus(win: Obj,sender: u64)
+    @objc("activateIgnoringOtherApps:") fn activate(app: Obj,flag: bool)
+    @objc("deactivate") fn deactivate(app: Obj)
+    @objc("setHasShadow:") fn shadow(win: Obj, flag: bool)
+    @objc("setCollectionBehavior:") fn behavior(win: Obj, flags: u64)
+    fn subclass(base: Obj, name: std.ffi.CStr, bytes: u64) -> Option<Obj> = "objc_allocateClassPair"
+    fn register(klass: Obj) = "objc_registerClassPair"
+    fn selector(name: std.ffi.CStr) -> u64 = "sel_registerName"
+    fn add(klass: Obj,sel: u64,imp: std.ffi.CFn<fn(u64,u64) -> bool>,types: std.ffi.CStr) -> bool = "class_addMethod"
+    @c_symbol("bloodshot_can_become_key") fn callback() -> std.ffi.CFn<fn(u64,u64) -> bool>
+    fn push() -> u64 = "objc_autoreleasePoolPush"
+    fn pop(p: u64) = "objc_autoreleasePoolPop"
+    fn cls(s: std.ffi.CStr) -> Obj = "objc_getClass"
+    @objc("sharedApplication") fn shared(cls: Obj) -> Obj
+    @objc("setActivationPolicy:") fn policy(app: Obj, kind: i64) -> bool
+    @objc("finishLaunching") fn launch(app: Obj)
+    @objc("alloc") fn alloc(cls: Obj) -> Obj
+    @objc("release") fn drop(obj: Obj)
+    @objc("initWithContentRect:styleMask:backing:defer:") fn make(obj: Obj, move rect: MacRect, mask: u64, backing: u64, delayed: bool) -> Obj
+    @objc("setLevel:") fn level(win: Obj, level: i64)
+    @objc("setFrame:display:") fn frame(win: Obj, move rect: MacRect, display: bool)
+    @objc("contentView") fn content(win: Obj) -> Obj
+    @objc("setWantsLayer:") fn want(view: Obj, b: bool)
+    @objc("layer") fn layer_of(view: Obj) -> Obj
+    @objc("setContents:") fn contents(layer_id: Obj, img: u64)
+    @objc("orderFrontRegardless") fn front(win: Obj)
+    @objc("orderOut:") fn hide(win: Obj, sender: u64)
+    @objc("nextEventMatchingMask:untilDate:inMode:dequeue:") fn next(app: Obj, mask: u64, until: Obj, mode: Obj, dequeue: bool) -> Option<Obj>
+    @objc("distantFuture") fn future(cls: Obj) -> Obj
+    @objc("stringWithUTF8String:") fn string(cls: Obj, s: std.ffi.CStr) -> Obj
+    @objc("sendEvent:") fn send(app: Obj, event: Obj)
+    @objc("window") fn window_of(event: Obj) -> Option<Obj>
+    @objc("type") fn kind(event: Obj) -> u64
+    @objc("locationInWindow") fn location(event: Obj) -> MacPoint
+    @objc("keyCode") fn key(event: Obj) -> u16
+    @objc("scrollingDeltaY") fn delta(event: Obj) -> f64
+    @objc("begin") fn begin(cls: Obj)
+    @objc("setDisableActions:") fn disable(cls: Obj, b: bool)
+    @objc("commit") fn commit(cls: Obj)
+    @objc("flush") fn flush(cls: Obj)
+    @objc("generalPasteboard") fn paste(cls: Obj) -> Obj
+    @objc("clearContents") fn clear(paste: Obj) -> i64
+    @objc("dataWithBytes:length:") fn bytes(cls: Obj, @ptr data: [u8], n: u64) -> Obj
+    @objc("setData:forType:") fn put(paste: Obj, data: Obj, typ: Obj) -> bool
+    fn allowed() -> bool = "CGPreflightScreenCaptureAccess"
+    fn request() -> bool = "CGRequestScreenCaptureAccess"
+    fn main_id() -> u32 = "CGMainDisplayID"
+    fn bounds(id: u32) -> MacRect = "CGDisplayBounds"
+    @objc("captureImageInRect:completionHandler:")
+    fn capture(cls: Obj, move rect: MacRect, cb: u64)
+    @objc("respondsToSelector:") fn responds(cls: Obj, selector: u64) -> bool
+    @c_symbol("bloodshot_image_ready") fn ready() -> std.ffi.CFn<fn(u64,u64,u64) -> ()>
+    fn symbol(handle: i64, name: std.ffi.CStr) -> u64 = "dlsym"
+    fn alloc_desc(n: u64, size: u64) -> u64 = "calloc"
+    fn block_copy(block: CaptureBlock) -> u64 = "_Block_copy"
+    fn block_release(block: u64) = "_Block_release"
+    fn retain(img: u64) -> u64 = "CGImageRetain"
+    fn pump(mode: Obj, sec: f64, once: bool) -> i32 = "CFRunLoopRunInMode"
+    fn width(img: u64) -> u64 = "CGImageGetWidth"
+    fn height(img: u64) -> u64 = "CGImageGetHeight"
+    fn image_drop(img: u64) = "CGImageRelease"
+    fn rgb() -> u64 = "CGColorSpaceCreateDeviceRGB"
+    fn rgb_drop(rgb: u64) = "CGColorSpaceRelease"
+    fn context(ptr: u64,w: u64,h: u64,bpc: u64,stride: u64,color: u64,flags: u32) -> u64 = "CGBitmapContextCreate"
+    fn data(ctx: u64) -> u64 = "CGBitmapContextGetData"
+    fn image(ctx: u64) -> u64 = "CGBitmapContextCreateImage"
+    fn draw(ctx: u64, move rect: MacRect, img: u64) = "CGContextDrawImage"
+    fn context_drop(ctx: u64) = "CGContextRelease"
+    fn read(@ptr mut dst: [u32], src: u64, n: u64) -> u64 = "memcpy"
+    fn write(dst: u64, @ptr src: [u32], n: u64) -> u64 = "memcpy"
+}
+
+
+@c_fn("bloodshot_can_become_key")
+pub fn mac_key(_receiver: u64, _selector: u64) -> bool { true }
+
+priv fn mac_rect(w: i32,h: i32) -> MacRect {
+    MacRect { x: 0.0, y: 0.0, w: w.to_f64(), h: h.to_f64() }
+}
+
+// CoreGraphics owns the bitmap. It never retains a pointer to Blood storage.
+priv fn bitmap(w: u64,h: u64) -> u64 needs { Mac } {
+    let space = Mac.rgb()
+    if space == 0 { return 0 }
+    defer Mac.rgb_drop(space)
+    // kCGBitmapByteOrder32Little | kCGImageAlphaNoneSkipFirst
+    Mac.context(0,w,h,8,w*4,space,0x2006)
+}
+
+// Darwin 64-bit Blocks ABI. Only a shared handle crosses the callback boundary.
+// The descriptor outlives every copy of the block, even after a timeout.
+@repr(C) @derive(Copy)
+priv struct CaptureBlock {
+    isa: u64, flags: u32, reserved: u32
+    invoke: std.ffi.CFn<fn(u64,u64,u64) -> ()>
+    descriptor: u64, id: u64
+}
+
+@target(os: "macos")
+@c_fn("bloodshot_image_ready")
+pub fn mac_received(block: u64, raw: u64, _error: u64) needs { Mac } {
+    let words = Vec.filled(2,0u32)
+    let _ = Mac.read(mut words,block+32,8)
+    let id = words[0].to_u64() | (words[1].to_u64() << 32)
+    loop {
+        match std.hot.try_box_claim<Option<u64>>(id) {
+            .Invalid => return,
+            .Busy => continue,
+            .Claimed { value } => {
+                let img: Option<u64> = if value.is_some() { value }
+                    else if raw == 0 { .Some(0u64) }
+                    else { .Some(Mac.retain(raw)) }
+                std.hot.box_put<Option<u64>>(id,img)
+                return
+            }
+        }
+    }
+}
+
+priv fn screenshot(descriptor: u64) -> u64 needs { Mac, std.sys.Clock } {
+    let cls = Mac.cls(c"SCScreenshotManager")
+    if !Mac.responds(cls,Mac.selector(c"captureImageInRect:completionHandler:")) { return 0 }
+    let isa = Mac.symbol(-2,c"_NSConcreteStackBlock")
+    if isa == 0 { return 0 }
+    let id = std.hot.box_new_shared<Option<u64>>(.None)
+    let block = CaptureBlock { isa: isa, flags: 0, reserved: 0, invoke: Mac.ready(), descriptor: descriptor, id: id }
+    let copied = Mac.block_copy(block)
+    if copied == 0 { std.hot.box_drop<Option<u64>>(id); return 0 }
+    defer Mac.block_release(copied)
+    Mac.capture(cls,Mac.bounds(Mac.main_id()),copied)
+    let mode = Mac.string(Mac.cls(c"NSString"),c"kCFRunLoopDefaultMode")
+    let start = std.sys.Clock.now()
+    loop {
+        if std.hot.try_box_take<Option<u64>>(id) is .Some(value) {
+            std.hot.box_put<Option<u64>>(id,value)
+            if value.is_some() || std.sys.Clock.now()-start > 30000000000 { break }
+        }
+        let _ = Mac.pump(mode,0.004,true)
+    }
+    loop {
+        if std.hot.try_box_into_inner<Option<u64>>(id) is .Some(result) { return result ?? 0 }
+    }
+    0
+}
+
+priv fn mac_capture(descriptor: u64) -> Option<Canvas> needs { Mac, std.sys.Clock } {
+    let img = screenshot(descriptor)
+    if img == 0 { return .None }
+    defer Mac.image_drop(img)
+    let w = Mac.width(img)
+    let h = Mac.height(img)
+    if w < 280 || h < 180 || w > 32768 || h > 32768 || w*h > 128000000 { return .None }
+    let ctx = bitmap(w,h)
+    if ctx == 0 { return .None }
+    defer Mac.context_drop(ctx)
+    let pixels = Mac.data(ctx)
+    if pixels == 0 { return .None }
+    let out = canvas(w.to_i32(),h.to_i32())
+    Mac.draw(ctx,mac_rect(out.w,out.h),img)
+    let _ = Mac.read(mut out.data,pixels,w*h*4)
+    .Some(move out)
+}
+
+priv fn mac_frame(layer_id: Obj,frame: Canvas) -> bool needs { Mac } {
+    let ctx = bitmap(frame.w.to_u64(),frame.h.to_u64())
+    if ctx == 0 { return false }
+    defer Mac.context_drop(ctx)
+    let pixels = Mac.data(ctx)
+    if pixels == 0 { return false }
+    let _ = Mac.write(pixels,frame.data,frame.data.len()*4)
+    let img = Mac.image(ctx)
+    if img == 0 { return false }
+    defer Mac.image_drop(img)
+    let tx = Mac.cls(c"CATransaction")
+    Mac.begin(tx)
+    Mac.disable(tx,true)
+    Mac.contents(layer_id,img)
+    Mac.commit(tx)
+    Mac.flush(tx)
+    true
+}
+
+priv fn mac_copy(shot: Shot) -> bool needs { Mac } {
+    let data = png(flatten(shot))
+    if data.is_empty() { return false }
+    let bytes = Mac.bytes(Mac.cls(c"NSData"),data,data.len())
+    let board = Mac.paste(Mac.cls(c"NSPasteboard"))
+    let _ = Mac.clear(board)
+    Mac.put(board,bytes,Mac.string(Mac.cls(c"NSString"),c"public.png"))
+}
+
+priv fn mac_event(mut s: Session,app: Obj,win: Obj,ev: Obj,screen: Canvas,full: MacRect) -> Action needs { Mac } {
+    let kind = Mac.kind(ev)
+    if kind == 10 {
+        let key: u64 = match Mac.key(ev) {
+            53 => 0xff1b, 36 => 0xff0d, 20 => 51, 1 => 115, 8 => 99,
+            6 => 122, 0 => 97, _ => 0
+        }
+        return key_action(mut s,key,screen)
+    }
+    if Mac.window_of(ev) is .Some(target) {
+        if target.raw == win.raw {
+            if kind == 22 { return scroll(mut s,Mac.delta(ev) > 0.0) }
+            if kind == 3 { return back(mut s) }
+            if kind == 1 || kind == 2 || kind == 6 {
+                let loc = Mac.location(ev)
+                let r = layout(s)
+                let p = point((loc.x*s.w.to_f64()/full.w).to_i32_sat(),
+                    r.h-1-(loc.y*s.h.to_f64()/full.h).to_i32_sat())
+                if kind == 1 { return enter(mut s,p) }
+                if kind == 2 { return release(mut s,p,screen) }
+                return motion(mut s,p)
+            }
+        }
+    }
+    Mac.send(app,ev)
+    .Idle
+}
+
+priv fn macos(args: Vec<str>) -> u8 needs { Mac, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdio } {
+    let pool = Mac.push()
+    defer Mac.pop(pool)
+    let app = Mac.shared(Mac.cls(c"NSApplication"))
+    let _ = Mac.policy(app,1)
+    Mac.launch(app)
+    if !Mac.allowed() && !Mac.request() { return fail_msg("Allow Screen Recording in System Settings, then restart Bloodshot.") }
+    let descriptor = Mac.alloc_desc(2,8)
+    if descriptor == 0 { return fail_msg("Cannot allocate a screenshot descriptor.") }
+    let spec: Vec<u32> = [0,0,40,0]
+    let _ = Mac.write(descriptor,spec,16)
+    let .Some(c) = mac_capture(descriptor) else { return fail_msg("Cannot capture the primary display.") }
+    if args.len() == 2 && args[0] == "-o" {
+        return if save(c,args[1]) { 0 } else { fail_msg("Cannot save file.") }
+    }
+    let s = Session { w: c.w, h: c.h, corner: remembered() }
+    if args.len() == 2 && args[0] == "--corner" {
+        s.corner = corner_id(args[1])
+        remember(s.corner)
+    } else if args.len() == 1 && args[0] == "--screen" {
+        let _ = record(mut s,cut(c,box2(0,0,c.w,c.h)))
+    }
+    let full = Mac.bounds(Mac.main_id())
+    if full.w < 280.0 || full.h < 180.0 { return fail_msg("Display is too small.") }
+    let .Some(klass) = Mac.subclass(Mac.cls(c"NSWindow"),c"BloodshotOverlay",0) else { return fail_msg("Cannot create window class.") }
+    if !Mac.add(klass,Mac.selector(c"canBecomeKeyWindow"),Mac.callback(),c"B@:") { return fail_msg("Cannot enable keyboard input.") }
+    Mac.register(klass)
+    let win = Mac.make(Mac.alloc(klass),full,0,2,false)
+    defer Mac.drop(win)
+    Mac.shadow(win,false)
+    Mac.behavior(win,257)
+    let view = Mac.content(win)
+    let layer_id = Mac.layer_of(Mac.cls(c"CALayer"))
+    Mac.set_layer(view,layer_id)
+    Mac.want(view,true)
+    let mode = Mac.string(Mac.cls(c"NSString"),c"kCFRunLoopDefaultMode")
+    let date = Mac.future(Mac.cls(c"NSDate"))
+    let prev = box2(0,0,0,0)
+    let act = Action.Paint
+    while true {
+        let scope = Mac.push()
+        defer Mac.pop(scope)
+        if act is .Quit { return 0 }
+        if act is .Capture {
+            if s.shots.len() >= 8 { s.feedback = -1 }
+            else {
+                Mac.hide(win,0)
+                Mac.flush(Mac.cls(c"CATransaction"))
+                std.sys.Clock.sleep(std.time.millis(50))
+                let .Some(fresh) = mac_capture(descriptor) else { return fail_msg("Cannot refresh screen.") }
+                c = move fresh
+                s.mode = .Select
+                s.down = false
+                prev = box2(0,0,0,0)
+            }
+            act = .Paint
+        }
+        if act is .Save {
+            s.feedback = if store_image(s) { 1 } else { -1 }
+            act = .Paint
+        }
+        if act is .Copy {
+            s.feedback = if mac_copy(s.shots[s.current]) { 1 } else { -1 }
+            act = .Paint
+        }
+        if act is .Paint {
+            // Use physical pixels for area selection and points for all controls.
+            s.w = if s.mode is .Select { c.w } else { full.w.to_i32() }
+            s.h = if s.mode is .Select { c.h } else { full.h.to_i32() }
+            let r = layout(s)
+            if r != prev {
+                let rect = if s.mode is .Select { full } else {
+                    MacRect { x: r.x.to_f64(), y: full.h-(r.y+r.h).to_f64(), w: r.w.to_f64(), h: r.h.to_f64() }
+                }
+                Mac.frame(win,rect,false)
+                Mac.level(win,if s.mode is .Select { 25 } else { 3 })
+                if s.mode is .Preview {
+                    Mac.deactivate(app)
+                    Mac.front(win)
+                } else {
+                    Mac.activate(app,true)
+                    Mac.focus(win,0)
+                }
+                prev = r
+            }
+            if !mac_frame(layer_id,paint(s,c)) { return fail_msg("Cannot display frame.") }
+        }
+        let before = s.corner
+        act = .Idle
+        if Mac.next(app,std.u64.MAX,date,mode,true) is .Some(ev) {
+            act = mac_event(mut s,app,win,ev,c,full)
+        }
+        if before != s.corner { remember(s.corner) }
+    }
+    0
+}

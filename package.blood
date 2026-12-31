@@ -1,18 +1,40 @@
 Package {
     name: "bloodshot"
-    version: "0.2.0"
+    version: "0.3.0"
     toolchain: "0.0.28"
     src: "src"
     entry: "bloodshot.main"
-    caps: [.Env, .Stdio]
-    windows: Windows {
-        product: "Bloodshot"
-        description: "Local screenshot capture and drawing"
-        icon: "assets/logo.ico"
-    }
+    caps: [.Env, .Fs, .Stdio, .Clock]
     ffi: Ffi {
-        symbols: ["sl_*"]
-        common: Link { c_sources: ["native/load.c"] }
-        linux: Link { libs: ["dl"] }
+        symbols: [
+            "captureImageInRect:completionHandler:", "respondsToSelector:", "_Block_copy", "_Block_release"
+            "dlsym", "calloc", "free", "bloodshot_image_ready", "CFRunLoopRunInMode"
+            "X*", "memcpy", "makeKeyAndOrderFront:", "activateIgnoringOtherApps:"
+            "deactivate", "setHasShadow:", "setCollectionBehavior:", "sharedApplication"
+            "setActivationPolicy:", "finishLaunching", "alloc", "release"
+            "initWithContentRect:styleMask:backing:defer:", "setLevel:", "setFrame:display:", "contentView"
+            "setWantsLayer:", "layer", "setLayer:", "setContents:", "orderFrontRegardless"
+            "orderOut:", "nextEventMatchingMask:untilDate:inMode:dequeue:", "distantFuture", "stringWithUTF8String:"
+            "sendEvent:", "window", "type", "locationInWindow"
+            "keyCode", "scrollingDeltaY", "begin", "setDisableActions:"
+            "commit", "flush", "generalPasteboard", "clearContents"
+            "dataWithBytes:length:", "setData:forType:", "objc_getClass", "objc_autoreleasePoolPush"
+            "objc_autoreleasePoolPop", "CG*", "objc_allocateClassPair", "objc_registerClassPair"
+            "sel_registerName", "class_addMethod", "bloodshot_can_become_key", "xdp_*"
+            "g_*", "strlen", "bloodshot_portal_ready", "GetModuleHandleA"
+            "GetProcAddress", "RegisterClassA", "LoadCursorA", "CreateWindowExA"
+            "SetWindowTextA", "SetWindowPos", "ShowWindow", "SetForegroundWindow"
+            "DestroyWindow", "GetMessageA", "DispatchMessageA", "ValidateRect"
+            "SetCapture", "ReleaseCapture", "SetProcessDPIAware", "GetSystemMetrics"
+            "GetDC", "ReleaseDC", "CreateCompatibleDC", "DeleteDC"
+            "CreateCompatibleBitmap", "SelectObject", "DeleteObject", "BitBlt"
+            "GetDIBits", "SetDIBitsToDevice", "GlobalAlloc", "GlobalLock"
+            "GlobalUnlock", "GlobalFree", "OpenClipboard", "EmptyClipboard"
+            "SetClipboardData", "CloseClipboard"
+        ]
+        windows: Link { libs: ["user32", "kernel32", "gdi32"] }
+        macos: Link { libs: ["objc"], frameworks: ["AppKit", "CoreGraphics", "QuartzCore","ScreenCaptureKit","CoreFoundation"] }
+        linux: Link { libs: ["X11","portal","glib-2.0","gobject-2.0","gio-2.0"] }
     }
+    deps: [Dep { name: "image", source: .Blood }]
 }

@@ -1,0 +1,117 @@
+namespace bloodshot
+
+priv fn map_point(p: Point,src: Canvas,r: Box2) -> Point {
+    point(r.x+p.x*r.w/src.w,r.y+p.y*r.h/src.h)
+}
+priv fn render(mut dst: Canvas,shot: Shot,r: Box2) {
+    draw(mut dst,shot.src,r)
+    for mark in shot.marks {
+        let a = map_point(mark.points[0],shot.src,r)
+        for p in mark.points {
+            let b = map_point(p,shot.src,r)
+            stroke(mut dst,a,b,mark.color,std.num.max(1,4*r.w/shot.src.w))
+            a = b
+        }
+    }
+}
+priv fn flatten(shot: Shot) -> Canvas {
+    let dst = canvas(shot.src.w,shot.src.h)
+    let r = box2(0,0,dst.w,dst.h)
+    render(mut dst,shot,r)
+    dst
+}
+priv fn border(mut c: Canvas,r: Box2,color: u32) {
+    fill(mut c,box2(r.x,r.y,r.w,2),color)
+    fill(mut c,box2(r.x,r.y+r.h-2,r.w,2),color)
+    fill(mut c,box2(r.x,r.y,2,r.h),color)
+    fill(mut c,box2(r.x+r.w-2,r.y,2,r.h),color)
+}
+@derive(Copy)
+priv enum Icon { Plus, Copy, Save, Pen, Close, Undo, Done }
+priv fn icon(mut c: Canvas,x: i32,y: i32,kind: Icon,color: u32) {
+    match kind {
+        .Plus => {
+            fill(mut c,box2(x-8,y-1,17,2),color)
+            fill(mut c,box2(x-1,y-8,2,17),color)
+        },
+        .Copy => {
+            border(mut c,box2(x-8,y-8,12,12),color)
+            fill(mut c,box2(x-4,y-4,13,13),0xff1d1e24)
+            border(mut c,box2(x-4,y-4,13,13),color)
+        },
+        .Save => {
+            stroke(mut c,point(x,y-9),point(x,y+3),color,2)
+            stroke(mut c,point(x-5,y-2),point(x,y+3),color,2)
+            stroke(mut c,point(x+5,y-2),point(x,y+3),color,2)
+            fill(mut c,box2(x-8,y+7,17,2),color)
+        },
+        .Pen => {
+            stroke(mut c,point(x-5,y+4),point(x+5,y-6),color,4)
+            fill(mut c,box2(x-9,y+6,3,3),color)
+            stroke(mut c,point(x+6,y-9),point(x+9,y-6),color,2)
+        },
+        .Close => {
+            stroke(mut c,point(x-6,y-6),point(x+6,y+6),color,2)
+            stroke(mut c,point(x+6,y-6),point(x-6,y+6),color,2)
+        },
+        .Undo => {
+            stroke(mut c,point(x-7,y-3),point(x-2,y-8),color,2)
+            stroke(mut c,point(x-7,y-3),point(x-2,y+2),color,2)
+            fill(mut c,box2(x-7,y-4,15,2),color)
+            fill(mut c,box2(x+6,y-4,2,11),color)
+            fill(mut c,box2(x,y+5,8,2),color)
+        },
+        .Done => {
+            stroke(mut c,point(x-8,y),point(x-3,y+5),color,3)
+            stroke(mut c,point(x-3,y+5),point(x+7,y-6),color,3)
+        }
+    }
+}
+priv fn shade(mut dst: Canvas) {
+    for i in 0..dst.data.len() {
+        let p = dst.data[i]
+        dst.data[i] = 0xff000000u32 | ((p & 0x00fcfcfcu32) >> 2) * 3
+    }
+}
+
+priv fn paint(s: Session,screen: Canvas) -> Canvas {
+    let r = layout(s)
+    let dst = canvas(r.w,r.h)
+    let white = 0xfff1f3f6u32
+    let accent = if s.feedback == 0 { white } else if s.feedback == 1 { 0xff61eda7u32 } else { 0xffff5649u32 }
+    match s.mode {
+        .Select => {
+            draw(mut dst,screen,r)
+            if !s.down { shade(mut dst) }
+            if s.down {
+                let selection = between(clamp(s.start,s.w,s.h),clamp(s.last,s.w,s.h))
+                border(mut dst,selection,0xffff643d)
+            }
+        },
+        .Preview => {
+            for i in 0..rows(s).to_i32() {
+                let id = preview_id(s,i)
+                let wh = fit(s.shots[id].src.w,s.shots[id].src.h,216,112)
+                let y = 156*i
+                render(mut dst,s.shots[id],box2((224-wh.x)/2,y+4+(112-wh.y)/2,wh.x,wh.y))
+                icon(mut dst,22,y+135,.Plus,white)
+                icon(mut dst,67,y+135,.Copy,if id == s.current { accent } else { white })
+                icon(mut dst,112,y+135,.Save,if id == s.current { accent } else { white })
+                icon(mut dst,157,y+135,.Pen,0xffff7850)
+                icon(mut dst,202,y+135,.Close,white)
+            }
+        },
+        .Draw => {
+            render(mut dst,s.shots[s.current],area(s,r))
+            for i in 0..3i32 {
+                fill(mut dst,box2(i*32+9,13,14,14),ink(i))
+                if ink(i) == s.color { border(mut dst,box2(i*32+5,9,22,22),white) }
+            }
+            icon(mut dst,114,20,.Undo,white)
+            icon(mut dst,150,20,.Copy,accent)
+            icon(mut dst,186,20,.Save,accent)
+            icon(mut dst,r.w-22,20,.Done,0xff61eda7)
+        }
+    }
+    dst
+}

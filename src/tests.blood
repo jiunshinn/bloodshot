@@ -1,0 +1,93 @@
+namespace bloodshot
+
+test "validate commands before any capture" {
+    assert valid_args([])
+    assert valid_args(["--screen"])
+    assert valid_args(["--corner","bottom-right"])
+    assert !valid_args(["--corner","invalid"])
+    assert !valid_args(["--area","extra"])
+    assert !valid_args(["-o",""])
+}
+
+test "reverse selection maps logical coordinates to source pixels" {
+    let s = Session { w: 400, h: 300 }
+    let c = canvas(800,600)
+    let _ = enter(mut s,point(399,299))
+    assert selection(s,point(100,40),c) == box2(200,80,600,520)
+    let _ = release(mut s,point(100,40),c)
+    assert s.shots[0].src.w == 600 && s.shots[0].src.h == 520
+    assert s.mode is .Preview && !s.down
+}
+
+test "every corner keeps the newest capture nearest the edge" {
+    let s = Session { w: 1200, h: 800 }
+    for i in 0..5 { let _ = record(mut s,canvas(50+i.to_i32(),60)) }
+    assert rows(s) == 3
+    for corner in 0..4i32 {
+        s.corner = corner
+        let r = layout(s)
+        assert (r.x == 12) == (corner%2 == 0)
+        assert (r.y == 12) == (corner < 2)
+        let near = if corner < 2 { 0i32 } else { 2i32 }
+        assert preview_id(s,near) == 4
+        let _ = scroll(mut s,true)
+        assert preview_id(s,near) == 3
+        let _ = scroll(mut s,false)
+    }
+}
+
+test "drawing and undo preserve the original and other previews" {
+    let s = Session { w: 800,h: 600 }
+    let c = canvas(300,200)
+    let _ = record(mut s,canvas(300,200))
+    let _ = record(mut s,canvas(300,200))
+    s.mode = .Draw
+    let _ = enter(mut s,point(20,68))
+    let _ = release(mut s,point(120,68),c)
+    let before = c.data[index(300,40,20)]
+    assert flatten(s.shots[1]).data[index(300,40,20)] == ink(0)
+    assert s.shots[1].src.data[index(300,40,20)] == before
+    assert flatten(s.shots[0]).data[index(300,40,20)] == before
+    let _ = undo(mut s)
+    assert flatten(s.shots[1]).data == c.data
+}
+
+test "PNG output preserves RGB without copying desktop alpha" {
+    let c = canvas(2,1)
+    c.data[0] = 0x00010203
+    c.data[1] = 0xff807060
+    let bytes = png(c)
+    let .Ok(img) = try image.png_decode(bytes,image.Caps {},.Libpng) else { assert false; return }
+    assert img.w == 2 && img.h == 1
+    assert img.pixels == [1u8,2,3,255,128,112,96,255]
+}
+
+test "keyboard capture during a drag ignores the pending mouse release" {
+    let s = Session { w: 320,h: 240 }
+    let c = canvas(320,240)
+    let _ = enter(mut s,point(88,120))
+    let _ = key_action(mut s,51,c)
+    assert release(mut s,point(200,136),c) is .Idle
+    assert s.shots.len() == 1 && s.mode is .Preview
+}
+
+test "capture and cancel keep the older stack intact" {
+    let s = Session { w: 1280,h: 720 }
+    let _ = record(mut s,canvas(320,240))
+    s.mode = .Select
+    let _ = enter(mut s,point(41,53))
+    assert back(mut s) is .Paint
+    assert s.mode is .Preview && s.shots.len() == 1 && !s.down
+    assert dismiss(mut s) is .Quit
+}
+test "a corner drag moves the complete stack" {
+    let s = Session { w: 1280,h: 720 }
+    let screen = canvas(1280,720)
+    let _ = record(mut s,canvas(320,240))
+    let _ = record(mut s,canvas(400,300))
+    let _ = enter(mut s,point(100,34))
+    let _ = release(mut s,point(-980,-300),screen)
+    assert s.corner == 0
+    assert layout(s) == box2(12,12,224,312)
+    assert s.mode is .Preview && s.shots.len() == 2
+}

@@ -1,0 +1,89 @@
+namespace bloodshot
+
+// GLib delivers this completion on the caller's default context.
+@derive(Copy) @repr(C) priv struct PortalReady { priv tag: u8 }
+priv extern service Portal {
+    fn open(error: u64) -> u64 = "xdp_portal_initable_new"
+    fn request(portal: u64, parent: u64, flags: i32, cancel: u64,
+        callback: std.ffi.CFn<PortalReady>, id: u64) = "xdp_portal_take_screenshot"
+    fn finish(portal: u64, result: u64, error: u64) -> u64 = "xdp_portal_take_screenshot_finish"
+    @c_symbol("bloodshot_portal_ready")
+    fn callback() -> std.ffi.CFn<PortalReady>
+    fn tick(context: u64, block: i32) -> i32 = "g_main_context_iteration"
+    fn token() -> u64 = "g_cancellable_new"
+    fn cancel(token: u64) = "g_cancellable_cancel"
+    fn unref(obj: u64) = "g_object_unref"
+    fn filename(uri: u64, mut host: u64, error: u64) -> u64 = "g_filename_from_uri"
+    fn free(p: u64) = "g_free"
+    fn length(s: u64) -> u64 = "strlen"
+    fn copy(@ptr mut dst: [u8], src: u64, n: u64) -> u64 = "memcpy"
+}
+
+@target(os: "linux")
+@c_fn("bloodshot_portal_ready")
+pub fn receive_capture(source: u64, result: u64, id: u64) needs { Portal } {
+    let uri = Portal.finish(source,result,0)
+    if std.hot.try_box_take<Option<u64>>(id) is .Some(_) {
+        std.hot.box_put<Option<u64>>(id,.Some(uri))
+    } else {
+        Portal.free(uri)
+    }
+}
+
+priv fn local_file(uri: u64) -> str needs { Portal } {
+    let host = 0u64
+    let path = Portal.filename(uri,mut host,0)
+    defer Portal.free(host)
+    defer Portal.free(path)
+    if path == 0 || (host != 0 && Portal.length(host) > 0) { return "" }
+    let size = Portal.length(path)
+    if size == 0 || size > 4096 { return "" }
+    let buf8 = Vec.filled(size,0u8)
+    let _ = Portal.copy(mut buf8,path,size)
+    std.text.from_utf8(buf8) ?? ""
+}
+
+priv fn portal_file() -> str needs { Portal, std.sys.Clock } {
+    let portal = Portal.open(0)
+    if portal == 0 { return "" }
+    defer Portal.unref(portal)
+    let token = Portal.token()
+    if token == 0 { return "" }
+    defer Portal.unref(token)
+    let id = std.hot.box_new<Option<u64>>(.None)
+    defer std.hot.box_drop<Option<u64>>(id)
+    Portal.request(portal,0,0,token,Portal.callback(),id)
+    let start = std.sys.Clock.now()
+    loop {
+        let busy = Portal.tick(0,0)
+        let result = std.hot.box_take<Option<u64>>(id)
+        std.hot.box_put<Option<u64>>(id,.None)
+        if result is .Some(uri) {
+            if uri == 0 { return "" }
+            defer Portal.free(uri)
+            return local_file(uri)
+        }
+        if std.sys.Clock.now()-start >= 120000000000 {
+            Portal.cancel(token)
+            return ""
+        }
+        if busy == 0 { std.sys.Clock.sleep(std.time.millis(4)) }
+    }
+}
+
+// The portal owns the returned file. Do not remove it or modify it.
+priv fn portal_capture() -> Option<Canvas> needs { Portal, std.sys.Clock, std.sys.Fs } {
+    let path = portal_file()
+    if !path.starts_with("/") { return .None }
+    let .Ok(bytes) = try std.sys.Fs.read_regular_bounded_nofollow(path,536870912) else { return .None }
+    let caps = image.Caps { max_pixels: 128000000 }
+    let .Ok(src) = try image.png_decode(bytes.view_of(),caps,.Libpng) else { return .None }
+    if src.w > 32768 || src.h > 32768 { return .None }
+    let dst = canvas(src.w.to_i32(),src.h.to_i32())
+    for i in 0..dst.data.len() {
+        let j = 4*i
+        dst.data[i] = 0xff000000u32 | (src.pixels[j].to_u32() << 16) |
+            (src.pixels[j+1].to_u32() << 8) | src.pixels[j+2].to_u32()
+    }
+    .Some(move dst)
+}

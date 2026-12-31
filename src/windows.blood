@@ -1,0 +1,222 @@
+namespace bloodshot
+
+// Win64 WNDCLASSA and MSG. Use the system window procedure and consume
+// interactive messages directly on the thread that created the overlay.
+@repr(C)
+priv struct WinClass {
+    style: u32 = 0, proc: u64, class_extra: i32 = 0, win_extra: i32 = 0,
+    instance: u64, icon: u64 = 0, cursor: u64, background: u64 = 0,
+    menu: u64 = 0, name: u64
+}
+@repr(C) @derive(Copy)
+priv struct WinMessage {
+    hwnd: u64 = 0, kind: u32 = 0, param: u64 = 0, detail: u64 = 0,
+    time: u32 = 0, x: i32 = 0, y: i32 = 0, extra: u32 = 0
+}
+@repr(C) @derive(Copy)
+priv struct WinBitmap {
+    size: u32 = 40, width: i32, height: i32, planes: u16 = 1, bits: u16 = 32,
+    compression: u32 = 0, bytes: u32 = 0, x: i32 = 0, y: i32 = 0,
+    colors: u32 = 0, important: u32 = 0, palette: u32 = 0
+}
+priv extern service Win {
+    fn module(name: Option<std.ffi.CStr>) -> u64 = "GetModuleHandleA"
+    fn symbol(mod: u64, name: std.ffi.CStr) -> u64 = "GetProcAddress"
+    fn register(cls: WinClass) -> u16 = "RegisterClassA"
+    fn cursor(inst: u64, id: u64) -> u64 = "LoadCursorA"
+    fn create(ex: u32, cls: std.ffi.CStr, title: std.ffi.CStr, style: u32, x: i32, y: i32, w: i32, h: i32, parent: u64, menu: u64, instance: u64, params: u64) -> u64 = "CreateWindowExA"
+    fn title(hwnd: u64, title: std.ffi.CStr) -> i32 = "SetWindowTextA"
+    fn position(hwnd: u64, above: i64, x: i32, y: i32, w: i32, h: i32, flags: u32) -> i32 = "SetWindowPos"
+    fn show(hwnd: u64, cmd: i32) -> i32 = "ShowWindow"
+    fn foreground(hwnd: u64) -> i32 = "SetForegroundWindow"
+    fn destroy(hwnd: u64) -> i32 = "DestroyWindow"
+    fn message(mut msg: WinMessage, hwnd: u64, low: u32, high: u32) -> i32 = "GetMessageA"
+    fn dispatch(msg: WinMessage) -> i64 = "DispatchMessageA"
+    fn validate(hwnd: u64, area: u64) -> i32 = "ValidateRect"
+    fn grab(hwnd: u64) -> u64 = "SetCapture"
+    fn release() -> i32 = "ReleaseCapture"
+    fn dpi() -> i32 = "SetProcessDPIAware"
+    fn metric(id: i32) -> i32 = "GetSystemMetrics"
+    fn dc(hwnd: u64) -> u64 = "GetDC"
+    fn free_dc(hwnd: u64, dc: u64) -> i32 = "ReleaseDC"
+    fn compatible(dc: u64) -> u64 = "CreateCompatibleDC"
+    fn delete_dc(dc: u64) -> i32 = "DeleteDC"
+    fn bitmap(dc: u64,w: i32,h: i32) -> u64 = "CreateCompatibleBitmap"
+    fn select(dc: u64,obj: u64) -> u64 = "SelectObject"
+    fn delete(obj: u64) -> i32 = "DeleteObject"
+    fn blit(dst: u64,x: i32,y: i32,w: i32,h: i32,src: u64,u: i32,v: i32,op: u32) -> i32 = "BitBlt"
+    fn read(dc: u64,bmp: u64,start: u32,rows: i32,@ptr mut pixels: [u32],mut info: WinBitmap,usage: u32) -> i32 = "GetDIBits"
+    fn put(dc: u64,x: i32,y: i32,w: i32,h: i32,sx: i32,sy: i32,start: u32,rows: i32,@ptr pixels: [u32],info: WinBitmap,usage: u32) -> i32 = "SetDIBitsToDevice"
+    fn alloc(flags: u32,n: u64) -> u64 = "GlobalAlloc"
+    fn lock(mem: u64) -> u64 = "GlobalLock"
+    fn unlock(mem: u64) -> i32 = "GlobalUnlock"
+    fn free(mem: u64) -> u64 = "GlobalFree"
+    fn copy(addr: u64,@ptr data: [u8],size: u64) -> u64 = "memcpy"
+    fn open_clip(hwnd: u64) -> i32 = "OpenClipboard"
+    fn clear_clip() -> i32 = "EmptyClipboard"
+    fn set_clip(fmt: u32,mem: u64) -> u64 = "SetClipboardData"
+    fn close_clip() -> i32 = "CloseClipboard"
+}
+
+// Unselect the bitmap before GetDIBits. A negative DIB height puts the
+// upper-left pixel at index zero, matching Canvas.
+priv fn win_read(mut screen: Canvas, origin: Point) -> bool needs { Win } {
+    let dc = Win.dc(0)
+    if dc == 0 { return false }
+    defer Win.free_dc(0,dc)
+    let tmp = Win.compatible(dc)
+    if tmp == 0 { return false }
+    defer Win.delete_dc(tmp)
+    let w = screen.w
+    let h = screen.h
+    let bmp = Win.bitmap(dc,w,h)
+    if bmp == 0 { return false }
+    defer Win.delete(bmp)
+    let prev = Win.select(tmp,bmp)
+    if prev == 0 { return false }
+    let ok = Win.blit(tmp,0,0,w,h,dc,origin.x,origin.y,0x40cc0020)
+    let _ = Win.select(tmp,prev)
+    if ok == 0 { return false }
+    let info = WinBitmap { width: w, height: -h }
+    Win.read(dc,bmp,0,h,mut screen.data,mut info,0) == h
+}
+
+priv fn win_display(hwnd: u64,c: Canvas) -> bool needs { Win } {
+    let dc = Win.dc(hwnd)
+    if dc == 0 { return false }
+    defer Win.free_dc(hwnd,dc)
+    let info = WinBitmap { width: c.w, height: -c.h }
+    Win.put(dc,0,0,c.w,c.h,0,0,0,c.h,c.data,info,0) != 0
+}
+
+// CF_DIB contains a BITMAPINFOHEADER and bottom-up BGRX pixels.
+priv fn win_copy(hwnd: u64,c: Canvas) -> bool needs { Win } {
+    let bytes = std.bytes.Bytes.with_capacity(40+4*c.data.len())
+    bytes.push_u32_le(40)
+    bytes.push_u32_le(c.w.to_u32())
+    bytes.push_u32_le(c.h.to_u32())
+    bytes.push_u16_le(1)
+    bytes.push_u16_le(32)
+    for _ in 0..6 { bytes.push_u32_le(0) }
+    for y in 0..c.h {
+        for x in 0..c.w {
+            bytes.push_u32_le(c.data[index(c.w,x,c.h-1-y)] | 0xff000000)
+        }
+    }
+    if Win.open_clip(hwnd) == 0 { return false }
+    defer Win.close_clip()
+    let mem = Win.alloc(2,bytes.len())
+    if mem == 0 { return false }
+    let dst = Win.lock(mem)
+    if dst != 0 {
+        let _ = Win.copy(dst,bytes.view_of(),bytes.len())
+        let _ = Win.unlock(mem)
+        if Win.clear_clip() != 0 && Win.set_clip(8,mem) != 0 { return true }
+    }
+    let _ = Win.free(mem)
+    false
+}
+
+priv fn win_signed(n: u64) -> i32 {
+    let v = (n & 65535).to_i32()
+    if v < 32768 { v } else { v-65536 }
+}
+
+priv fn win_input(hwnd: u64,mut s: Session,screen: Canvas) -> Action needs { Win } {
+    let m = WinMessage {}
+    if Win.message(mut m,0,0,0) <= 0 { return .Quit }
+    let p = point(win_signed(m.detail),win_signed(m.detail >> 16))
+    match m.kind {
+        15 => { let _ = Win.validate(hwnd,0); Action.Paint },
+        256 => {
+            let key = match m.param {
+                27 => 0xff1bu64, 13 => 0xff0du64,
+                k if k >= 65 && k <= 90 => k+32,
+                k => k
+            }
+            key_action(mut s,key,screen)
+        },
+        260 if m.param == 115 => .Quit,
+        512 => motion(mut s,p),
+        513 => { let _ = Win.grab(hwnd); enter(mut s,p) },
+        514 => { let _ = Win.release(); release(mut s,p,screen) },
+        522 => scroll(mut s,win_signed(m.param >> 16) > 0),
+        _ => { let _ = Win.dispatch(m); Action.Idle }
+    }
+}
+
+priv fn windows(args: Vec<str>) -> u8 needs { Win, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdio } {
+    let _ = Win.dpi()
+    let origin = point(Win.metric(76),Win.metric(77))
+    let w = Win.metric(78)
+    let h = Win.metric(79)
+    if w < 280 || h < 180 || w > 32768 || h > 32768 || w.to_u64()*h.to_u64() > 128000000 {
+        return fail_msg("Unsupported display dimensions.")
+    }
+    let screen = canvas(w,h)
+    if !win_read(mut screen,origin) { return fail_msg("Cannot capture desktop.") }
+    if args.len() == 2 && args[0] == "-o" {
+        return if save(screen,args[1]) { 0 } else { fail_msg("Cannot save file.") }
+    }
+    let saved = remembered()
+    let s = Session { w: w, h: h, corner: saved }
+    if args.len() == 2 && args[0] == "--corner" {
+        s.corner = corner_id(args[1])
+    } else if args.len() == 1 && args[0] == "--screen" {
+        let _ = record(mut s,cut(screen,box2(0,0,w,h)))
+    }
+    let proc = Win.symbol(Win.module(.Some(c"user32.dll")),c"DefWindowProcA")
+    if proc == 0 { return fail_msg("Cannot find window procedure.") }
+    let instance = Win.module(.None)
+    let cls = WinClass { proc: proc, instance: instance, cursor: Win.cursor(0,32512), name: c"Bloodshot".as_ptr() }
+    if Win.register(cls) == 0 { return fail_msg("Cannot register overlay.") }
+    let hwnd = Win.create(0x88,c"Bloodshot",c"Bloodshot",0x80000000,0,0,w,h,0,0,instance,0)
+    if hwnd == 0 { return fail_msg("Cannot create overlay.") }
+    defer Win.destroy(hwnd)
+    let prev = box2(0,0,0,0)
+    let act = Action.Paint
+    while true {
+        if act is .Quit { return 0 }
+        if act is .Capture {
+            if s.shots.len() >= 8 {
+                s.feedback = -1
+                std.sys.Stdio.eprintln("Dismiss a preview first.")
+            } else {
+                let _ = Win.show(hwnd,0)
+                std.sys.Clock.sleep(std.time.millis(50))
+                if !win_read(mut screen,origin) { return fail_msg("Cannot refresh desktop.") }
+                s.mode = .Select
+                s.down = false
+                prev = box2(0,0,0,0)
+            }
+            act = .Paint
+        }
+        if act is .Save {
+            s.feedback = if store_image(s) { 1 } else { -1 }
+            act = .Paint
+        }
+        if act is .Copy {
+            s.feedback = if win_copy(hwnd,flatten(s.shots[s.current])) { 1 } else { -1 }
+            act = .Paint
+        }
+        if act is .Paint {
+            if s.corner != saved { remember(s.corner); saved = s.corner }
+            let r = layout(s)
+            if r != prev {
+                let name = match s.mode {
+                    .Select => c"Bloodshot Select", .Draw => c"Bloodshot Draw", .Preview => c"Bloodshot Previews"
+                }
+                let _ = Win.title(hwnd,name)
+                let flags = if s.mode is .Preview { 0x50u32 } else { 0x40u32 }
+                if Win.position(hwnd,-1,r.x+origin.x,r.y+origin.y,r.w,r.h,flags) == 0 {
+                    return fail_msg("Cannot position overlay.")
+                }
+                if !(s.mode is .Preview) { let _ = Win.foreground(hwnd) }
+                prev = r
+            }
+            if !win_display(hwnd,paint(s,screen)) { return fail_msg("Cannot draw overlay.") }
+        }
+        act = win_input(hwnd,mut s,screen)
+    }
+    0
+}
