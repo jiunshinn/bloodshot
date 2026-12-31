@@ -37,6 +37,13 @@ Your desktop portal can also create a screenshot file. Your clipboard manager ca
 
 Install [Blood 0.0.28](https://github.com/anomalyco/blood/releases/tag/v0.0.28) and its native build tools.
 
+Clone the repository and open the project directory.
+
+```sh
+git clone https://github.com/jiunshinn/bloodshot.git
+cd bloodshot
+```
+
 | System | Requirements |
 | --- | --- |
 | Linux x64 | X11, GLib and libportal 0.7 or later. Wayland uses the desktop screenshot portal and XWayland for the overlay. |
@@ -45,7 +52,10 @@ Install [Blood 0.0.28](https://github.com/anomalyco/blood/releases/tag/v0.0.28) 
 
 On Ubuntu 26.04, install the development libraries with `sudo apt install libx11-dev libportal-dev libglib2.0-dev`.
 
+Run the tests, then build and start the app.
+
 ```sh
+blood test --engine native
 blood build --release -o bloodshot
 ./bloodshot
 ```
