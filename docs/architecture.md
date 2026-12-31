@@ -3,6 +3,8 @@
 All application sources and unit tests are in [src](../src).
 The [manifest](../package.blood) lists the allowed system symbols. The [lock file](../package.lock) pins Blood's image package.
 
+- [main.blood](../src/main.blood) validates options before opening a display. It handles settings, keyboard actions and platform selection.
+- [cli.blood](../src/cli.blood) parses options, checks region bounds and writes the [JSON result](../README.md#agents-and-scripts).
 - [session.blood](../src/session.blood) controls selection, preview order, corner placement and pen input.
 - [canvas.blood](../src/canvas.blood) crops pixels and encodes PNG files.
 - [render.blood](../src/render.blood) draws the controls and strokes. Marks use original pixel coordinates.
@@ -10,6 +12,15 @@ The [manifest](../package.blood) lists the allowed system symbols. The [lock fil
 - [portal.blood](../src/portal.blood) requests Wayland screenshots through libportal. It leaves the portal file in place.
 - [windows.blood](../src/windows.blood) uses Win32 and GDI. It copies a device-independent bitmap to the clipboard.
 - [macos.blood](../src/macos.blood) uses AppKit and ScreenCaptureKit. The capture callback retains the image until Blood reads the pixels.
+
+## File capture
+
+The `-o` option exits before the backend creates a preview window.
+X11 and Windows pass the source rectangle to the native pixel reader.
+Wayland file capture uses the portal directly, even without an X display.
+The portal and macOS paths use `output_from_screen` to crop the returned image.
+All paths use `output_png`. A preliminary path check avoids unnecessary capture.
+Bloodshot uses `.CreateNew` to protect files that appear between the check and the write.
 
 ## Research
 

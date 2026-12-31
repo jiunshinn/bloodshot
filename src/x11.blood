@@ -56,21 +56,19 @@ priv fn header(id: u64) -> XHeader needs { std.Unsafe } {
     std.ffi.Ptr.from_raw<XHeader>(id).read()
 }
 
-priv fn linux(args: Vec<str>) -> u8 needs { std.Unsafe, X, Portal, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdio } {
+priv fn linux(opts: Options) -> u8 needs { std.Unsafe, X, Portal, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdio } {
     let wayland = std.sys.Env.var("XDG_SESSION_TYPE") == .Some("wayland") ||
         std.sys.Env.var("WAYLAND_DISPLAY").is_some()
-    if wayland && args.len() == 2 && args[0] == "-o" {
-        let .Some(raw) = portal_capture() else { return fail_msg("Screen capture cancelled or unavailable.") }
-        return if save(raw,args[1]) { 0 } else { fail_msg("Cannot save file.") }
+    if wayland && !opts.path.is_empty() {
+        let .Some(raw) = portal_capture() else { return capture_error(opts,"Screen capture cancelled or unavailable.") }
+        return output_from_screen(opts,raw)
     }
     let d = X.open(0)
-    if d == 0 { return fail_msg("Cannot open the X display.") }
+    if d == 0 { return capture_error(opts,"Cannot open the X display.") }
     defer X.close(d)
-    let request = X.atom(d,c"_BLOODSHOT_AREA_V1",0)
-    let request_id = request.to_i32()
-    let clipboard = X.atom(d,c"CLIPBOARD",0)
-    let owner = X.current(d,request)
-    if owner != 0 && (args.is_empty() || args[0] == "--area") {
+    let request = if opts.path.is_empty() { X.atom(d,c"_BLOODSHOT_AREA_V1",0) } else { 0 }
+    let owner = if request != 0 { X.current(d,request) } else { 0 }
+    if owner != 0 && !opts.screen && opts.corner < 0 {
         send_area(d,owner,request)
         return 0
     }
@@ -79,34 +77,39 @@ priv fn linux(args: Vec<str>) -> u8 needs { std.Unsafe, X, Portal, std.sys.Env, 
     let w = X.width(d,screen)
     let h = X.height(d,screen)
     if w < 280 || h < 180 || w > 32768 || h > 32768 || w.to_u64()*h.to_u64() > 128000000 {
-        return fail_msg("Unsupported display dimensions.")
+        return capture_error(opts,"Unsupported display dimensions.")
     }
+    let .Some(rect) = capture_box(opts,w,h) else { return outside(opts) }
     // XWayland has no desktop backing store. Use the portal for pixels.
     let id = if wayland {
         let storage = X.allocate(w.to_u64()*h.to_u64(),4)
-        if storage == 0 { return fail_msg("Cannot allocate the display buffer.") }
+        if storage == 0 { return capture_error(opts,"Cannot allocate the display buffer.") }
         let img = X.make_image(d,X.visual(d,screen),X.depth(d,screen),2,0,storage,w,h,32,4*w)
         if img == 0 { X.free(storage) }
         img
-    } else { X.get(d,root,0,0,w,h,std.u64.MAX,2) }
-    if id == 0 { return fail_msg("Cannot capture this display.") }
+    } else { X.get(d,root,rect.x,rect.y,rect.w,rect.h,std.u64.MAX,2) }
+    if id == 0 { return capture_error(opts,"Cannot capture this display.") }
     defer X.destroy(id)
     let hdr = header(id)
-    if hdr.data == 0 || hdr.bits != 32 || hdr.stride != 4*w || hdr.order != 0 ||
-        hdr.red != 0xff0000 || std.ffi.Ptr.from_raw<u64>(id+64).read() != 0xff00 || std.ffi.Ptr.from_raw<u64>(id+72).read() != 255 || hdr.h != h || hdr.w != w {
-        return fail_msg("Unsupported display format.")
+    if hdr.data == 0 || hdr.bits != 32 || hdr.stride != 4*rect.w || hdr.order != 0 ||
+        hdr.red != 0xff0000 || std.ffi.Ptr.from_raw<u64>(id+64).read() != 0xff00 || std.ffi.Ptr.from_raw<u64>(id+72).read() != 255 ||
+        hdr.h != rect.h || hdr.w != rect.w {
+        return capture_error(opts,"Unsupported display format.")
     }
     let c = if wayland {
-        let .Some(raw) = portal_capture() else { return fail_msg("Screen capture cancelled or unavailable.") }
+        let .Some(raw) = portal_capture() else { return capture_error(opts,"Screen capture cancelled or unavailable.") }
         move raw
     } else {
-        let raw = canvas(w,h)
-        let _ = X.copy(mut raw.data,hdr.data,4*w.to_u64()*h.to_u64())
+        let raw = canvas(rect.w,rect.h)
+        let bytes = 4*raw.data.len()
+        let _ = X.copy(mut raw.data,hdr.data,bytes)
         move raw
     }
-    if args.len() == 2 && args[0] == "-o" {
-        return if save(c,args[1]) { 0 } else { fail_msg("Cannot save file.") }
+    if !opts.path.is_empty() {
+        return output_png(opts,c)
     }
+    let request_id = request.to_i32()
+    let clipboard = X.atom(d,c"CLIPBOARD",0)
     let win = X.create(d,root,0,0,w,h,0,0,0x1d1e24)
     let cross = X.cursor(d,34)
     if owner == 0 { let _ = X.owner(d,request,win,0) }
@@ -116,9 +119,9 @@ priv fn linux(args: Vec<str>) -> u8 needs { std.Unsafe, X, Portal, std.sys.Env, 
     let _ = X.events(d,win,32768+256+8+4+1)
     let saved = remembered()
     let s = Session { w: w, h: h, corner: saved }
-    if args.len() == 2 && args[0] == "--corner" {
-        s.corner = corner_id(args[1])
-    } else if args.len() == 1 && args[0] == "--screen" {
+    if opts.corner >= 0 {
+        s.corner = opts.corner
+    } else if opts.screen {
         let _ = record(mut s,cut(c,box2(0,0,c.w,c.h)))
     }
     let ev = Vec.filled(48,0i32)
@@ -148,9 +151,9 @@ priv fn linux(args: Vec<str>) -> u8 needs { std.Unsafe, X, Portal, std.sys.Env, 
                     c = move raw
                 } else {
                     let fresh = X.get(d,root,0,0,w,h,std.u64.MAX,2)
-                    if fresh == 0 { return fail_msg("Cannot refresh screen.") }
+                    if fresh == 0 { return capture_error(opts,"Cannot refresh screen.") }
                     let fresh_hdr = header(fresh)
-                    if fresh_hdr.stride != w*4 || fresh_hdr.data == 0 { return fail_msg("Display changed.") }
+                    if fresh_hdr.stride != w*4 || fresh_hdr.data == 0 { return capture_error(opts,"Display changed.") }
                     let _ = X.copy(mut c.data,fresh_hdr.data,4*w.to_u64()*h.to_u64())
                     let _ = X.destroy(fresh)
                 }

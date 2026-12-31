@@ -1,0 +1,106 @@
+namespace bloodshot
+
+// Only a file capture can have a crop or produce JSON.
+priv struct Options {
+    screen: bool = false
+    corner: i32 = -1
+    path: str = ""
+    crop: Option<Box2> = .None
+    json: bool = false
+}
+
+priv fn parse_args(args: Vec<str>) -> Option<Options> {
+    if args.is_empty() || args == ["--area"] { return .Some(Options {}) }
+    if args == ["--screen"] { return .Some(Options { screen: true }) }
+    if args.len() == 2 && args[0] == "--corner" {
+        let id = corner_id(args[1])
+        if id < 0 { return .None }
+        return .Some(Options { corner: id })
+    }
+
+    let opts = Options {}
+    let i = 0u64
+    while i < args.len() {
+        match args[i] {
+            "-o" if opts.path.is_empty() && i+1 < args.len() => {
+                i += 1
+                if args[i].is_empty() || args[i].starts_with("-") { return .None }
+                opts.path = args[i].clone()
+            },
+            "--region" if opts.crop.is_none() && i+1 < args.len() => {
+                i += 1
+                let parts = args[i].split(",")
+                if parts.len() != 4 { return .None }
+                let x = std.num.parse_i32(parts[0]) ?? -1
+                let y = std.num.parse_i32(parts[1]) ?? -1
+                let w = std.num.parse_i32(parts[2]) ?? -1
+                let h = std.num.parse_i32(parts[3]) ?? -1
+                if x < 0 || y < 0 || w < 1 || h < 1 { return .None }
+                opts.crop = .Some(box2(x,y,w,h))
+            },
+            "--json" if !opts.json => opts.json = true,
+            _ => return .None
+        }
+        i += 1
+    }
+    if opts.path.is_empty() { return .None }
+    .Some(move opts)
+}
+
+// Subtraction keeps even the largest valid i32 arguments from overflowing.
+priv fn capture_box(opts: Options,w: i32,h: i32) -> Option<Box2> {
+    let r = opts.crop ?? box2(0,0,w,h)
+    if r.x > w-r.w || r.y > h-r.h { return .None }
+    .Some(r)
+}
+
+@derive(std.Json)
+priv struct Saved { ok: bool, path: str, width: i32, height: i32 }
+@derive(std.Json)
+priv struct Problem { ok: bool, error: str, message: str }
+
+priv fn problem(json: bool,code: str,message: str) -> u8 needs { std.sys.Stdio } {
+    if json {
+        let line = std.json.encode(Problem { ok: false, error: code.clone(), message: message.clone() })
+        if (try std.sys.Stdio.write_out("$line\n")).is_ok() { return 1 }
+    }
+    std.sys.Stdio.eprintln("Bloodshot  $message")
+    1
+}
+
+priv fn capture_error(opts: Options,message: str) -> u8 needs { std.sys.Stdio } {
+    problem(opts.json,"capture_failed",message)
+}
+
+priv fn outside(opts: Options) -> u8 needs { std.sys.Stdio } {
+    problem(opts.json,"out_of_bounds","The region is outside the screen.")
+}
+
+priv fn file_exists(opts: Options) -> u8 needs { std.sys.Stdio } {
+    problem(opts.json,"file_exists","The output file already exists.")
+}
+
+priv fn output_png(opts: Options,c: Canvas) -> u8 needs { std.sys.Fs, std.sys.Stdio } {
+    match save(c,opts.path) {
+        .Exists => return file_exists(opts),
+        .Failed => return problem(opts.json,"save_failed","Cannot save file."),
+        .Written => ()
+    }
+    if opts.json {
+        let line = std.json.encode(Saved { ok: true, path: opts.path.clone(), width: c.w, height: c.h })
+        std.sys.Stdio.write_out("$line\n") catch {
+            std.sys.IoError { .. } => {
+                std.sys.Stdio.eprintln("Saved the PNG but cannot write the JSON result.")
+                return 1
+            }
+        }
+    }
+    0
+}
+
+// The portal and ScreenCaptureKit return a full image in source pixels.
+priv fn output_from_screen(opts: Options,c: Canvas) -> u8 needs { std.sys.Fs, std.sys.Stdio } {
+    if opts.crop.is_none() { return output_png(opts,c) }
+    let .Some(r) = capture_box(opts,c.w,c.h) else { return outside(opts) }
+    output_png(opts,cut(c,r))
+}

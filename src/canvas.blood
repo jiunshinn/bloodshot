@@ -60,18 +60,25 @@ priv fn stroke(mut c: Canvas, p: Point, q: Point, color: u32, width: i32) {
 priv fn png(c: Canvas) -> Vec<u8> {
     let bytes = Vec.with_capacity<u8>(4*c.data.len())
     for v in c.data {
-        bytes.push(((v >> 16) & 255).to_u8())
-        bytes.push(((v >> 8) & 255).to_u8())
-        bytes.push((v & 255).to_u8())
-        bytes.push(255)
+        // Write R, G, B and opaque alpha in a single four-byte store.
+        bytes.push_u32_be((v << 8) | 255)
     }
     image.png_encode(image.Image { w: c.w.to_u32(), h: c.h.to_u32(), pixels: move bytes }) ?? []
 }
-priv fn save(c: Canvas, path: str) -> bool needs { std.sys.Fs } {
+
+@derive(Copy)
+priv enum SaveResult { Written, Exists, Failed }
+priv fn save(c: Canvas, path: str) -> SaveResult needs { std.sys.Fs } {
     let encoded = png(c)
-    if encoded.is_empty() { return false }
-    let fd = std.sys.Fs.open(path,.CreateNew) catch { std.sys.IoError { .. } => return false }
+    if encoded.is_empty() { return .Failed }
+    // Request owner-only access (0600) when creating a screenshot on POSIX.
+    let fd = std.sys.Fs.open_mode_os(std.path.OsPath.from_str(path),.CreateNew,384) catch {
+        std.sys.IoError { kind, .. } => {
+            if kind is .Exists { return .Exists }
+            return .Failed
+        }
+    }
     let ok = try std.sys.Fs.write_all(fd,encoded)
-    std.sys.Fs.close(move fd) catch { std.sys.IoError { .. } => return false }
-    ok.is_ok()
+    std.sys.Fs.close(move fd) catch { std.sys.IoError { .. } => return .Failed }
+    if ok.is_ok() { .Written } else { .Failed }
 }

@@ -1,10 +1,5 @@
 namespace bloodshot
 
-priv fn fail_msg(s: str) -> u8 needs { std.sys.Stdio } {
-    std.sys.Stdio.eprintln("Bloodshot  $s")
-    1
-}
-
 pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdio } {
     let args = std.os.args()
     if args.len() == 1 && args[0] == "--version" {
@@ -12,15 +7,23 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdi
         return 0
     }
     if args.len() == 1 && (args[0] == "--help" || args[0] == "-h") {
-        std.sys.Stdio.eprintln("bloodshot [--area | --screen | --corner POSITION | -o FILE.png]")
+        std.sys.Stdio.eprintln("bloodshot [--area | --screen | --corner POSITION]")
+        std.sys.Stdio.eprintln("bloodshot -o FILE.png [--region X,Y,W,H] [--json]")
+        std.sys.Stdio.eprintln("Write a new PNG and exit. Regions use pixels from the top left.")
+        std.sys.Stdio.eprintln("Use --json to print one result or error on stdout.")
         std.sys.Stdio.eprintln("Positions are top-left, top-right, bottom-left and bottom-right.")
         std.sys.Stdio.eprintln("Drag an area or press Enter for the screen. Press Esc to cancel.")
         return 0
     }
-    if !valid_args(args) { return fail_msg("Invalid arguments. Run bloodshot --help.") }
-    if std.os.target() is .MacOs { provide { Mac } { return macos(args) } }
-    if std.os.target() is .Windows { provide { Win } { return windows(args) } }
-    provide { std.Unsafe, X, Portal } { linux(args) }
+    let .Some(opts) = parse_args(args) else {
+        return problem(args.contains("--json"),"invalid_arguments","Invalid arguments. Run bloodshot --help.")
+    }
+    if !opts.path.is_empty() && (std.sys.Fs.exists(opts.path) ?? false) {
+        return file_exists(opts)
+    }
+    if std.os.target() is .MacOs { provide { Mac } { return macos(opts) } }
+    if std.os.target() is .Windows { provide { Win } { return windows(opts) } }
+    provide { std.Unsafe, X, Portal } { linux(opts) }
 }
 
 priv fn store_image(s: Session) -> bool needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Stdio } {
@@ -28,7 +31,7 @@ priv fn store_image(s: Session) -> bool needs { std.sys.Fs, std.sys.Env, std.sys
     let dir = std.sys.Env.var("BLOODSHOT_DIR") ?? std.path.join(home,"Pictures")
     let path = std.path.join(dir,"Bloodshot-${std.sys.Clock.wall().ns}.png")
     let ok = try std.sys.Fs.make_dir_all(dir)
-    if ok.is_ok() && save(flatten(s.shots[s.current]),path) {
+    if ok.is_ok() && save(flatten(s.shots[s.current]),path) is .Written {
         std.sys.Stdio.eprintln("Saved $path")
         return true
     }
@@ -72,15 +75,5 @@ priv fn remember(id: i32) needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
         std.sys.Fs.write_atomic(std.path.join(dir,"corner"),std.bytes.of_str(name))?
     } catch {
         std.sys.IoError { .. } => std.sys.Stdio.eprintln("Cannot save the preview corner.")
-    }
-}
-
-priv fn valid_args(args: Vec<str>) -> bool {
-    match args.len() {
-        0 => true,
-        1 => args[0] == "--area" || args[0] == "--screen",
-        2 => (args[0] == "--corner" && corner_id(args[1]) >= 0) ||
-            (args[0] == "-o" && !args[1].is_empty()),
-        _ => false
     }
 }

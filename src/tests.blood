@@ -1,12 +1,58 @@
 namespace bloodshot
 
 test "validate commands before any capture" {
-    assert valid_args([])
-    assert valid_args(["--screen"])
-    assert valid_args(["--corner","bottom-right"])
-    assert !valid_args(["--corner","invalid"])
-    assert !valid_args(["--area","extra"])
-    assert !valid_args(["-o",""])
+    assert parse_args([]).is_some()
+    assert parse_args(["--screen"]).is_some()
+    assert parse_args(["--corner","bottom-right"]).is_some()
+    assert parse_args(["--corner","invalid"]).is_none()
+    assert parse_args(["--area","extra"]).is_none()
+    assert parse_args(["-o",""]).is_none()
+    assert parse_args(["--json"]).is_none()
+    assert parse_args(["-o","--json"]).is_none()
+    assert parse_args(["--screen","--json"]).is_none()
+    assert parse_args(["--region","0,0,1,1"]).is_none()
+    assert parse_args(["-o","a","-o","b"]).is_none()
+    assert parse_args(["-o","a","--json","--json"]).is_none()
+    assert parse_args(["-o","a","--region","0,0,1,1","--region","1,1,1,1"]).is_none()
+}
+
+test "file capture accepts exact edges and rejects invalid regions" {
+    let .Some(opts) = parse_args(["--json","--region","7,9,3,1","-o","a b.png"]) else { assert false; return }
+    assert opts.json && opts.path == "a b.png"
+    assert capture_box(opts,10,10) == .Some(box2(7,9,3,1))
+    assert capture_box(opts,9,10).is_none()
+    assert capture_box(opts,10,9).is_none()
+    assert capture_box(Options {},10,10) == .Some(box2(0,0,10,10))
+    for bad in ["", "1,2,3", "0,0,1,1,1", "-1,0,1,1", "0,0,0,1", "0,0,1,-1", "0,x,1,1", "0,0,2147483648,1"] {
+        assert parse_args(["-o","a.png","--region",bad.clone()]).is_none()
+    }
+    let huge = Options { crop: .Some(box2(2147483647,0,100,1)) }
+    assert capture_box(huge,800,600).is_none()
+}
+
+@tag("native")
+test "JSON describes only the saved pixels and escapes the path" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+        let opts = Options { path: "a \"quote\".png", json: true, crop: .Some(box2(1,0,1,2)) }
+        let c = canvas(2,2)
+        c.data[1] = 0xff010203
+        c.data[3] = 0xff040506
+        assert output_from_screen(opts,c) == 0
+        let result = std.json.decode<Saved>(std.sys.Stdio.Capture.stdout_text()?)?
+        assert result.ok && result.path == opts.path && result.width == 1 && result.height == 2
+        let img = image.png_decode(std.sys.Fs.read(opts.path)?,image.Caps {},.Libpng)?
+        assert img.pixels == [1u8,2,3,255,4,5,6,255]
+        std.sys.Stdio.Capture.clear_stdout()
+        assert output_from_screen(opts,c) == 1
+        let collision = std.json.decode<Problem>(std.sys.Stdio.Capture.stdout_text()?)?
+        assert !collision.ok && collision.error == "file_exists"
+        std.sys.Stdio.Capture.clear_stdout()
+        let bad = Options { path: "bad.png", json: true, crop: .Some(box2(1,0,2,2)) }
+        assert output_from_screen(bad,c) == 1
+        let err = std.json.decode<Problem>(std.sys.Stdio.Capture.stdout_text()?)?
+        assert !err.ok && err.error == "out_of_bounds"
+        assert !std.sys.Fs.exists(bad.path)?
+    }
 }
 
 test "reverse selection maps logical coordinates to source pixels" {
@@ -62,6 +108,18 @@ test "PNG output preserves RGB without copying desktop alpha" {
     assert img.pixels == [1u8,2,3,255,128,112,96,255]
 }
 
+@tag("native")
+test "save creates a PNG and never overwrites an existing file" {
+    provide { std.sys.MemFs } {
+        let original = canvas(2,1)
+        let path = "capture.png"
+        assert save(original,path) is .Written
+        assert save(canvas(1,1),path) is .Exists
+        let bytes = std.sys.Fs.read(path)?
+        assert bytes == png(original)
+    }
+}
+
 test "keyboard capture during a drag ignores the pending mouse release" {
     let s = Session { w: 320,h: 240 }
     let c = canvas(320,240)
@@ -80,6 +138,7 @@ test "capture and cancel keep the older stack intact" {
     assert s.mode is .Preview && s.shots.len() == 1 && !s.down
     assert dismiss(mut s) is .Quit
 }
+
 test "a corner drag moves the complete stack" {
     let s = Session { w: 1280,h: 720 }
     let screen = canvas(1280,720)

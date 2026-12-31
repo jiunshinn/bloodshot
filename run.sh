@@ -8,7 +8,7 @@ root=$(cd "$(dirname "$0")" && pwd)
         if [[ -d .tools/lib ]]; then
             export LIBRARY_PATH="$PWD/.tools/lib${LIBRARY_PATH:+:$LIBRARY_PATH}"
         fi
-        blood build --release -o build/bloodshot
+        blood build --release -o build/bloodshot >&2
     fi
 )
 exec "$root/build/bloodshot" "$@"

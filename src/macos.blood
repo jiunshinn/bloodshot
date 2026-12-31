@@ -228,32 +228,32 @@ priv fn mac_event(mut s: Session,app: Obj,win: Obj,ev: Obj,screen: Canvas,full: 
     .Idle
 }
 
-priv fn macos(args: Vec<str>) -> u8 needs { Mac, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdio } {
+priv fn macos(opts: Options) -> u8 needs { Mac, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdio } {
     let pool = Mac.push()
     defer Mac.pop(pool)
     let app = Mac.shared(Mac.cls(c"NSApplication"))
     let _ = Mac.policy(app,1)
     Mac.launch(app)
-    if !Mac.allowed() && !Mac.request() { return fail_msg("Allow Screen Recording in System Settings, then restart Bloodshot.") }
+    if !Mac.allowed() && !Mac.request() { return capture_error(opts,"Allow Screen Recording in System Settings, then restart Bloodshot.") }
     let descriptor = Mac.alloc_desc(2,8)
-    if descriptor == 0 { return fail_msg("Cannot allocate a screenshot descriptor.") }
+    if descriptor == 0 { return capture_error(opts,"Cannot allocate a screenshot descriptor.") }
     let spec: Vec<u32> = [0,0,40,0]
     let _ = Mac.write(descriptor,spec,16)
-    let .Some(c) = mac_capture(descriptor) else { return fail_msg("Cannot capture the primary display.") }
-    if args.len() == 2 && args[0] == "-o" {
-        return if save(c,args[1]) { 0 } else { fail_msg("Cannot save file.") }
+    let .Some(c) = mac_capture(descriptor) else { return capture_error(opts,"Cannot capture the primary display.") }
+    if !opts.path.is_empty() {
+        return output_from_screen(opts,c)
     }
     let s = Session { w: c.w, h: c.h, corner: remembered() }
-    if args.len() == 2 && args[0] == "--corner" {
-        s.corner = corner_id(args[1])
+    if opts.corner >= 0 {
+        s.corner = opts.corner
         remember(s.corner)
-    } else if args.len() == 1 && args[0] == "--screen" {
+    } else if opts.screen {
         let _ = record(mut s,cut(c,box2(0,0,c.w,c.h)))
     }
     let full = Mac.bounds(Mac.main_id())
-    if full.w < 280.0 || full.h < 180.0 { return fail_msg("Display is too small.") }
-    let .Some(klass) = Mac.subclass(Mac.cls(c"NSWindow"),c"BloodshotOverlay",0) else { return fail_msg("Cannot create window class.") }
-    if !Mac.add(klass,Mac.selector(c"canBecomeKeyWindow"),Mac.callback(),c"B@:") { return fail_msg("Cannot enable keyboard input.") }
+    if full.w < 280.0 || full.h < 180.0 { return capture_error(opts,"Display is too small.") }
+    let .Some(klass) = Mac.subclass(Mac.cls(c"NSWindow"),c"BloodshotOverlay",0) else { return capture_error(opts,"Cannot create window class.") }
+    if !Mac.add(klass,Mac.selector(c"canBecomeKeyWindow"),Mac.callback(),c"B@:") { return capture_error(opts,"Cannot enable keyboard input.") }
     Mac.register(klass)
     let win = Mac.make(Mac.alloc(klass),full,0,2,false)
     defer Mac.drop(win)
@@ -277,7 +277,7 @@ priv fn macos(args: Vec<str>) -> u8 needs { Mac, std.sys.Env, std.sys.Fs, std.sy
                 Mac.hide(win,0)
                 Mac.flush(Mac.cls(c"CATransaction"))
                 std.sys.Clock.sleep(std.time.millis(50))
-                let .Some(fresh) = mac_capture(descriptor) else { return fail_msg("Cannot refresh screen.") }
+                let .Some(fresh) = mac_capture(descriptor) else { return capture_error(opts,"Cannot refresh screen.") }
                 c = move fresh
                 s.mode = .Select
                 s.down = false
@@ -313,7 +313,7 @@ priv fn macos(args: Vec<str>) -> u8 needs { Mac, std.sys.Env, std.sys.Fs, std.sy
                 }
                 prev = r
             }
-            if !mac_frame(layer_id,paint(s,c)) { return fail_msg("Cannot display frame.") }
+            if !mac_frame(layer_id,paint(s,c)) { return capture_error(opts,"Cannot display frame.") }
         }
         let before = s.corner
         act = .Idle
