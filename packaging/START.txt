@@ -1,0 +1,18 @@
+Bloodshot 0.2.0
+
+Keep all files in the extracted folder together.
+Open bloodshot.exe on Windows or Bloodshot.app on macOS.
+On Linux, run ./bloodshot from this folder.
+
+Drag to capture an area. Press Esc to cancel.
+Each screenshot stays in the bottom right corner.
+Move the pointer over it to copy, save or dismiss it.
+Use + to take another screenshot. Use … for more capture choices.
+Drag a preview to another corner or choose Preview corner from its menu.
+
+Click a preview to draw. Select Done to return to your work.
+Use Save to keep a file. Unsaved screenshots remain in memory until you dismiss them or quit.
+Press ? in the drawing window for shortcuts.
+
+These are development builds. The Windows build has no publisher signature.
+The macOS build has an ad hoc signature and no Apple notarization.

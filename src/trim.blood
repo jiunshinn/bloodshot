@@ -1,0 +1,58 @@
+namespace bloodshot
+
+// Scan strips to bound temporary memory even on a 64 megapixel capture.
+@derive(Copy)
+priv struct Bounds {
+    left: u64
+    top: u64
+    right: u64 = 0
+    bottom: u64 = 0
+    background: u32
+}
+
+priv fn scan_strip(mut box: Bounds, data: [u32], stride: u64, row: u64) {
+    let top = box.background
+    for y in 0..data.len() / stride {
+        let base = y * stride
+        let x: u64 = 0
+        while x < stride && data[base + x] == top { x += 1 }
+        if x == stride { continue }
+        let end = stride
+        while end > x + 1 && data[base + end - 1] == top { end -= 1 }
+        box.left = std.num.min(box.left, x)
+        box.right = std.num.max(box.right, end)
+        box.top = std.num.min(box.top, row + y)
+        box.bottom = row + y + 1
+    }
+}
+
+priv fn trim_bounds(s: Shot) -> Rect needs { Desktop } {
+    let crop = s.crop
+    let w = crop.w.to_u64()
+    let h = crop.h.to_u64()
+    let color = Desktop.sample(s.id, crop.x.to_i32(), crop.y.to_i32())
+    if color != Desktop.sample(s.id, crop.right().to_i32() - 1, crop.bottom().to_i32() - 1) { return crop }
+    let bounds = Bounds { left: w, top: h, background: color }
+    let rows = std.num.min(h, 64u64)
+    let buffer = Vec.filled(w * rows, 0u32)
+    let y: u64 = 0
+    while y < h {
+        let count = std.num.min(rows, h-y)
+        let r = rect(crop.x, crop.y + y.to_f64(), crop.w, count.to_f64())
+        if count < rows { buffer.truncate(count * w) }
+        if Desktop.pixels(s.id, r, mut buffer) != 1 { return crop }
+        scan_strip(mut bounds, buffer, w, y)
+        y += count
+    }
+    if bounds.right == 0 { return crop }
+    rect(crop.x + bounds.left.to_f64(), crop.y + bounds.top.to_f64(),
+         (bounds.right - bounds.left).to_f64(), (bounds.bottom - bounds.top).to_f64())
+}
+
+test "trim includes one-pixel detail across strips" {
+    let b = Bounds { left: 4, top: 3, background: 0 }
+    scan_strip(mut b, [0,0,0,0, 0,0,9,0], 4, 0)
+    scan_strip(mut b, [0,1,0,0], 4, 2)
+    assert b.left == 1 && b.top == 1
+    assert b.right == 3 && b.bottom == 3
+}

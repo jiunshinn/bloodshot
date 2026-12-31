@@ -1,0 +1,220 @@
+namespace bloodshot
+
+@derive(Copy, Eq)
+pub enum Tool {
+    Select, Arrow, Line, Box, Oval, Pen, Highlight, Text, Step, Pixelate, Redact, Crop, Picker, Pan
+}
+
+pub struct Mark {
+    tool: Tool
+    a: Point
+    b: Point
+    width: f64
+    color: u32
+    offset: Point = Point {}
+    points: Vec<f64> = []
+    label: str = ""
+    number: u64 = 0
+}
+
+pub fn Mark.bounds(m: Mark) -> Rect {
+    if m.tool is .Step {
+        let radius = 10.0 + m.width * 1.5
+        return rect(m.a.x + m.offset.x, m.a.y + m.offset.y, 0.0, 0.0).inset(-radius)
+    }
+    let area = Rect.between(m.a, m.b)
+    area.at(area.origin().add(m.offset))
+}
+
+pub fn Mark.hit(m: Mark, p: Point, zoom: f64) -> bool {
+    let slop = 5.0 / zoom + m.width / 2.0
+    let r = m.bounds()
+    if !r.inset(-slop).inside(p) { return false }
+    let q = p.sub(m.offset)
+    match m.tool {
+        .Arrow | .Line => segment_distance(q, m.a, m.b) <= slop
+        .Pen => {
+            let i: u64 = 2
+            while i + 1 < m.points.len() {
+                let a = pt(m.points[i - 2], m.points[i - 1])
+                let b = pt(m.points[i], m.points[i + 1])
+                if segment_distance(q, a, b) <= slop { return true }
+                i += 2
+            }
+            q.sub(m.a).length() <= slop
+        }
+        .Box => !r.inset(slop).inside(p)
+        .Oval => {
+            let v = p.sub(r.center())
+            let d = std.f64.hypot(v.x * 2.0 / r.w.max(1.0), v.y * 2.0 / r.h.max(1.0))
+            (1.0 - d).abs() * r.w.min(r.h) <= slop * 2.0
+        }
+        _ => true
+    }
+}
+
+pub fn Mark.add_point(mut m: Mark, p: Point) {
+    let n = m.points.len()
+    if n >= 2 && p.sub(pt(m.points[n - 2], m.points[n - 1])).length() < 0.5 { return }
+    m.points.push(p.x)
+    m.points.push(p.y)
+    m.a = pt(m.a.x.min(p.x), m.a.y.min(p.y))
+    m.b = pt(m.b.x.max(p.x), m.b.y.max(p.y))
+}
+
+// Inverse edits share the immutable source. No bitmap snapshots or full-stack clones.
+pub enum Change {
+    Insert { index: u64, mark: Mark }
+    Remove(u64)
+    Replace { index: u64, mark: Mark }
+    Crop(Rect)
+    OutputWidth(i32)
+}
+
+priv struct History { revision: u64, change: Change }
+
+pub struct Shot {
+    id: i32
+    title: str
+    source: Rect
+    crop: Rect
+    output_width: i32 = 0
+    marks: Vec<Mark> = []
+    undo: Vec<History> = []
+    redo: Vec<History> = []
+    revision: u64 = 0
+    serial: u64 = 0
+    saved: u64 = 0
+    displayed: Option<u64> = .None
+}
+
+pub fn Shot.new(id: i32, move title: str, width: i32, height: i32) -> Shot {
+    let source = rect(0.0, 0.0, width.to_f64(), height.to_f64())
+    Shot { id, title: move title, source, crop: source }
+}
+
+priv fn dimensions(s: Shot, width: i32) -> Rect {
+    let outer = s.crop
+    let w = if width == 0 { outer.w } else { width.to_f64() }
+    let h = (w * outer.h / outer.w).round().max(1.0)
+    rect(0.0,0.0,w,h)
+}
+
+priv fn exportable(size: Rect) -> bool {
+    size.w > 0.0 && size.h > 0.0 && size.w <= 32767.0 && size.h <= 32767.0 && size.w * size.h <= 64000000.0
+}
+
+pub fn Shot.next_step(s: Shot) -> u64 {
+    let next: u64 = 1
+    for m in s.marks {
+        if m.tool is .Step { next = std.num.max(next, m.number + 1) }
+    }
+    next
+}
+
+pub fn Shot.hit(s: Shot, p: Point, zoom: f64) -> Option<u64> {
+    let i = s.marks.len()
+    while i > 0 {
+        i -= 1
+        if s.marks[i].hit(p, zoom) { return .Some(i) }
+    }
+    .None
+}
+
+priv fn apply_change(mut s: Shot, move edit: Change) -> Change fails { NotFound } {
+    match move edit {
+        .Insert { index, mark } => {
+            s.marks.insert(index, move mark)?
+            .Remove(index)
+        }
+        .Remove(index) => {
+            let mark = s.marks.remove(index)?
+            .Insert { index, mark: move mark }
+        }
+        .Replace { index, mark } => {
+            let old = s.marks.replace(index, move mark)?
+            .Replace { index, mark: move old }
+        }
+        .Crop(area) => .Crop(std.mem.replace(mut s.crop, area))
+        .OutputWidth(w) => .OutputWidth(std.mem.replace(mut s.output_width, w))
+    }
+}
+
+test "output size follows aspect, crop and undo" {
+    let s = Shot.new(1,"A",800,600)
+    s.edit(.OutputWidth(400))
+    assert dimensions(s,s.output_width) == rect(0.0,0.0,400.0,300.0)
+    s.edit(.Crop(rect(10.0,5.0,512.0,512.0)))
+    assert dimensions(s,s.output_width).h == 400.0
+    assert dimensions(s,0).w == 512.0
+    s.go_back()
+    s.go_back()
+    assert s.output_width == 0
+    assert s.source == dimensions(s,0)
+    assert !exportable(dimensions(s,20000))
+}
+
+priv fn reverse_edit(mut s: Shot, move entry: History) -> History fails { NotFound } {
+    let revision = entry.revision
+    let inverse = apply_change(mut s, move entry.change)?
+    let previous = std.mem.replace(mut s.revision, revision)
+    History { revision: previous, change: move inverse }
+}
+
+pub fn Shot.edit(mut s: Shot, move change: Change) {
+    let rev = s.serial + 1
+    let entry = reverse_edit(mut s, History { revision: rev, change: move change }) ?? return
+    s.serial = rev
+    s.undo.push(move entry)
+    if s.undo.len() > 128 { let _ = s.undo.remove(0) ?? return }
+    s.redo.clear()
+}
+
+test "a stale selection cannot change revisions or erase redo" {
+    let s = Shot.new(42, "A", 10, 10)
+    s.edit(.OutputWidth(5))
+    s.go_back()
+    s.edit(.Remove(0))
+    assert s.revision == 0 && s.serial == 1
+    assert s.undo.is_empty() && s.redo.len() == 1
+    s.go_forward()
+    assert s.output_width == 5 && s.revision == 1
+}
+
+pub fn Shot.add(mut s: Shot, move m: Mark) {
+    let index = s.marks.len()
+    s.edit(.Insert { index, mark: move m })
+}
+
+pub fn Shot.go_back(mut s: Shot) {
+    if (try s.undo.pop()).ok() is .Some(entry) {
+        let inverse = reverse_edit(mut s, move entry) ?? return
+        s.redo.push(move inverse)
+    }
+}
+
+pub fn Shot.go_forward(mut s: Shot) {
+    if (try s.redo.pop()).ok() is .Some(entry) {
+        let inverse = reverse_edit(mut s, move entry) ?? return
+        s.undo.push(move inverse)
+    }
+}
+
+test "mark history branches without reusing a saved revision" {
+    let s = Shot.new(1, "A", 100, 70)
+    let m = Mark { tool: .Step, a: pt(5.0, 5.0), b: Point {}, width: 3.0, color: 0, number: 1 }
+    s.add(move m)
+    s.saved = s.revision
+    assert s.next_step() == 2
+    s.go_back()
+    assert s.marks.is_empty()
+    s.go_forward()
+    assert s.revision == s.saved
+    assert s.hit(pt(5.0, 4.0), 1.0) == .Some(0)
+    s.go_back()
+    s.edit(.Crop(rect(5.0, 5.0, 50.0, 25.0)))
+    assert s.redo.is_empty()
+    assert s.revision != s.saved
+    s.go_back()
+    assert s.source == s.crop
+}

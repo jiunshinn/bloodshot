@@ -1,0 +1,158 @@
+namespace bloodshot
+
+priv fn tool_info(tool: Tool) -> (str, str, str) {
+    match tool {
+        .Select => ("Select", "mouse-pointer-2", "V")
+        .Arrow => ("Arrow", "move-up-right", "A")
+        .Line => ("Line", "minus", "L")
+        .Box => ("Rectangle", "square", "R")
+        .Oval => ("Ellipse", "circle", "O")
+        .Pen => ("Pen", "pencil", "P")
+        .Highlight => ("Highlight", "highlighter", "H")
+        .Text => ("Text", "type", "T")
+        .Step => ("Number", "list-ordered", "N")
+        .Pixelate => ("Pixelate", "grid-3x3", "X")
+        .Redact => ("Redact", "lock-keyhole", "B")
+        .Crop => ("Crop", "crop", "C")
+        .Picker => ("Color picker", "pipette", "I")
+        .Pan => ("Pan", "hand", "G")
+    }
+}
+
+priv fn tool_tip(tool: Tool) -> str {
+    match tool {
+        .Select => "Click a mark to edit or move it."
+        .Arrow | .Line => "Hold Shift to snap the angle."
+        .Box | .Oval | .Highlight => "Hold Shift for equal sides."
+        .Pen => "Drag to draw freehand."
+        .Text => "Click to add text. Double-click to edit."
+        .Step => "Click to add the next number."
+        .Pixelate => "For a visual effect. Use Redact for private data."
+        .Redact => "Drag to cover private details."
+        .Crop => "Drag to crop. Escape cancels."
+        .Picker => "Click to copy the hex color."
+        .Pan => "Drag to pan. Scroll to zoom."
+    }
+}
+
+priv fn header(mut ui: Surface, s: Shot, ed: Editor) needs { Desktop } {
+    let w = ui.w
+    fill(rect(0.0,0.0,w,52.0),0.0,PANEL)
+    fill(rect(0.0,51.0,w,1.0),0.0,EDGE)
+    let start: f64 = 9.0
+    if w >= 410.0 {
+        icon_button(mut ui,rect(9.0,9.0,32.0,34.0),"undo-2","Undo",.Undo,false,!s.undo.is_empty())
+        icon_button(mut ui,rect(42.0,9.0,32.0,34.0),"redo-2","Redo",.Redo,false,!s.redo.is_empty())
+        fill(rect(82.0,15.0,1.0,22.0),0.0,EDGE)
+        start = 92.0
+    }
+    let tools: Vec<Tool> = [.Select, .Pen, .Arrow, .Box, .Highlight, .Text, .Redact, .Crop]
+    if w < 620.0 { tools = [.Pen, .Arrow, .Box, .Text] }
+    if w < 480.0 { tools = [.Pen, .Arrow] }
+    let other = true
+    for i in 0..tools.len() {
+        let (name,icon,key) = tool_info(tools[i])
+        let active = tools[i] == ed.tool
+        if active { other = false }
+        icon_button(mut ui,rect(start+i.to_f64()*35.0,9.0,33.0,34.0),icon,"$name    $key",.Tool(tools[i]),active,true)
+    }
+    let (name,icon,key) = tool_info(ed.tool)
+    let tip = if other { "$name    $key" } else { "More tools" }
+    icon_button(mut ui,rect(start+tools.len().to_f64()*35.0,9.0,34.0,34.0),if other { icon } else { "chevron-down" },tip,.MoreTools,other,true)
+    let size = dimensions(s,s.output_width)
+    if w >= 786.0 {
+        centered(rect(412.0,0.0,w-625.0,52.0),"${size.w.to_i32()} × ${size.h.to_i32()} px",12.0,510,DIM)
+    }
+    icon_button(mut ui,rect(w-206.0,9.0,34.0,34.0),"plus","New capture",.CaptureMenu,false,true)
+    fill(rect(w-166.0,15.0,1.0,22.0),0.0,EDGE)
+    icon_button(mut ui,rect(w-158.0,9.0,34.0,34.0),"copy","Copy image",.Copy,false,true)
+    icon_button(mut ui,rect(w-122.0,9.0,34.0,34.0),"download","Save image",.Save,false,true)
+    let done = rect(w-79.0,10.0,68.0,32.0)
+    let hot = track(mut ui,done,.Close,"Return to corner    Esc")
+    fill(done,8.0,if hot { 0xffff805f } else { ACCENT })
+    centered(done,"Done",13.0,650,0xff20140f)
+}
+
+// Only the displayed region is cached. Each changed view or revision invalidates it.
+@derive(Copy, Eq)
+priv struct CanvasCache {
+    source: i32 = 0
+    revision: u64 = 0
+    width: f64 = 0.0
+    height: f64 = 0.0
+    view: Viewport = Viewport {}
+}
+
+priv fn paint_canvas(canvas: Rect, s: Shot, ed: Editor, mut cache: CanvasCache) needs { Desktop } {
+    let v = ed.view
+    let origin = v.to_window(Point {})
+    let key = CanvasCache { source: s.id, revision: s.revision, width: canvas.w, height: canvas.h, view: v }
+    let dynamic = ed.drag is .Pan | .Move
+    let reuse = !dynamic && cache == key && Desktop.restore(canvas) == 1
+    if !reuse {
+        fill(canvas,0.0,0xff151619)
+        Desktop.push()
+        Desktop.clip(canvas, 0.0)
+        Desktop.transform(origin.x, origin.y, v.scale)
+        let preview = Preview { moving: ed.selected, delta: ed.delta }
+        draw_shot(s, preview)
+        Desktop.pop()
+        if dynamic {
+            cache = CanvasCache {}
+        } else {
+            Desktop.snapshot(canvas)
+            cache = key
+        }
+    }
+    Desktop.push()
+    Desktop.clip(canvas, 0.0)
+    Desktop.transform(origin.x, origin.y, v.scale)
+    if ed.drag is .Draw {
+        Desktop.push()
+        Desktop.clip(s.crop, 0.0)
+        let id = if ed.draft.tool is .Pixelate { protected_source(s,Preview {}) } else { s.id }
+        draw_mark(id, s.crop, ed.draft, Point {})
+        if id > 0 && id != s.id { Desktop.release(id) }
+        if !(ed.draft.tool is .Redact) {
+            for mark in s.marks {
+                if mark.tool is .Redact { draw_mark(s.id, s.crop, mark, Point {}) }
+            }
+        }
+        Desktop.pop()
+    }
+    let unit = 1.0 / v.scale
+    if ed.selected is .Some(index) && index < s.marks.len() {
+        let box = s.marks[index].bounds().inset(-5.0 * unit)
+        let area = box.at(box.origin().add(ed.delta))
+        border(area, 3.0 * unit, ACCENT, 1.5 * unit)
+        for x in [area.x, area.right()] {
+            for y in [area.y, area.bottom()] {
+                Desktop.rect(rect(x - 3.0*unit, y - 3.0*unit, 6.0*unit, 6.0*unit), unit, PAPER, ACCENT, unit)
+            }
+        }
+    }
+    if ed.drag is .Draw && ed.tool is .Crop {
+        let r = ed.draft.bounds().pixels().intersect(s.crop)
+        let c = s.crop
+        fill(rect(c.x,c.y,c.w,r.y-c.y),0.0,FOG)
+        fill(rect(c.x,r.bottom(),c.w,c.bottom()-r.bottom()),0.0,FOG)
+        fill(rect(c.x,r.y,r.x-c.x,r.h),0.0,FOG)
+        fill(rect(r.right(),r.y,c.right()-r.right(),r.h),0.0,FOG)
+        border(r, 0.0, 0xffffffff, 1.5 * unit)
+        let title = "${r.w.to_i32()} × ${r.h.to_i32()} px"
+        let pill = rect(r.center().x - 60.0*unit,r.y - 37.0*unit,120.0*unit,30.0*unit)
+        fill(pill,7.0*unit,0xee151518)
+        centered(pill,title,12.0*unit,560,PAPER)
+    }
+    Desktop.pop()
+    let source = v.to_source(ed.cursor)
+    if ed.tool is .Picker && s.crop.inside(source) && canvas.inside(ed.cursor) {
+        let color = sample_color(s,source)
+        let x = (ed.cursor.x + 14.0).min(canvas.right() - 128.0)
+        let y = (ed.cursor.y + 16.0).min(canvas.bottom() - 52.0)
+        let tip = rect(x,y,118.0,38.0)
+        Desktop.rect(tip,8.0,INK,EDGE,1.0)
+        Desktop.ellipse(rect(x+9.0,y+9.0,20.0,20.0),color,PAPER,1.0)
+        label(rect(x+37.0,y,78.0,38.0),hex_color(color),13.0,560,PAPER)
+    }
+}

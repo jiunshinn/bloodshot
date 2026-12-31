@@ -1,0 +1,176 @@
+namespace bloodshot
+
+priv const ACCENT: u32 = 0xffff724e
+priv const INK: u32 = 0xff191a1d
+priv const PAPER: u32 = 0xfff4f4f6
+priv const DIM: u32 = 0xffa7a8b1
+priv const EDGE: u32 = 0xff36373e
+priv const HOVER: u32 = 0xff34353b
+priv const PANEL: u32 = 0xff202125
+priv const NONE: u32 = 0
+priv const FOG: u32 = 0x75080a11
+priv const COVER: u32 = 0xff121316
+
+priv fn label(r: Rect, s: str, px: f64, weight: i32, color: u32) needs { Desktop } {
+    Desktop.text(r, s, px, weight, color, 0)
+}
+priv fn centered(r: Rect, s: str, px: f64, weight: i32, color: u32) needs { Desktop } {
+    Desktop.text(r, s, px, weight, color, 1)
+}
+priv fn fill(r: Rect, radius: f64, c: u32) needs { Desktop } {
+    Desktop.rect(r, radius, c, NONE, 0.0)
+}
+priv fn border(r: Rect, radius: f64, c: u32, size: f64) needs { Desktop } {
+    Desktop.rect(r, radius, NONE, c, size)
+}
+priv fn glyph(r: Rect, name: str, size: f64, c: u32) needs { Desktop } {
+    let mid = r.center()
+    Desktop.icon(rect((mid.x - size * 0.5).round(), (mid.y - size * 0.5).round(), size, size), name, c)
+}
+priv fn stroke(a: Point, b: Point, c: u32, width: f64) needs { Desktop } {
+    Desktop.line(a.x, a.y, b.x, b.y, c, width)
+}
+
+priv fn shadow(r: Rect, radius: f64, size: f64) needs { Desktop } {
+    let y = size * 0.35
+    for i in 0..12u64 {
+        let d = size * i.to_f64() / 12.0
+        let area = r.inset(-d)
+        fill(area.at(pt(area.x, area.y + y)), radius + d, (12u32 - i.to_u32()) << 24)
+    }
+}
+
+priv fn arrow(a: Point, b: Point, c: u32, w: f64) needs { Desktop } {
+    let v = b.sub(a)
+    let d = v.length()
+    if d < 0.5 { return }
+    let direction = v.scale(1.0 / d)
+    let length = (w * 4.0 + 6.0).min(d * 0.65)
+    let base = b.sub(direction.scale(length))
+    let normal = pt(-direction.y, direction.x).scale(length * 0.43)
+    let l = base.add(normal)
+    let r = base.sub(normal)
+    stroke(a, base.add(direction.scale(length * 0.24)), c, w)
+    Desktop.path([b.x, b.y, l.x, l.y, base.x, base.y, r.x, r.y], c, 0.0, 1)
+}
+
+priv fn text_size(width: f64) -> f64 { 12.0 + width * 3.0 }
+
+priv fn text_mark(p: Point, s: str, width: f64, color: u32) -> Mark needs { Desktop } {
+    let size = text_size(width)
+    let w = Desktop.measure(s, size, 650) + 4.0
+    let h = (size * 1.45).ceil()
+    Mark { tool: .Text, a: pt(p.x, p.y - h * 0.5), b: pt(p.x + w, p.y + h * 0.5), width, color, label: s.clone() }
+}
+
+priv fn draw_mark(id: i32, crop: Rect, m: Mark, delta: Point) needs { Desktop } {
+    let offset = m.offset.add(delta)
+    let a = m.a.add(offset)
+    let b = m.b.add(offset)
+    let r = Rect.between(a,b)
+    let c = m.color
+    let w = m.width
+    match m.tool {
+        .Arrow => arrow(a, b, c, w)
+        .Line => stroke(a, b, c, w)
+        .Box => border(r, w * 0.65, c, w)
+        .Oval => Desktop.ellipse(r, NONE, c, w)
+        .Highlight => fill(r, 1.0, (c & 0xffffff) | 0x66000000)
+        .Text => Desktop.text(r, m.label, text_size(w), 650, c, 3)
+        .Step => {
+            let area = m.bounds()
+            let circle = area.at(area.origin().add(delta))
+            Desktop.ellipse(circle, c, 0xffffffff, 2.0)
+            let light = ((c >> 16) & 255) * 299 + ((c >> 8) & 255) * 587 + (c & 255) * 114
+            let ink: u32 = if light > 160000 { INK } else { 0xffffffff }
+            let fs = if m.number > 99 { 0.4 } else { 0.53 }
+            centered(circle, "${m.number}", circle.h * fs, 750, ink)
+        }
+        .Pen => {
+            Desktop.push()
+            Desktop.transform(offset.x, offset.y, 1.0)
+            Desktop.path(m.points, c, w, 0)
+            Desktop.pop()
+        }
+        .Pixelate => {
+            let area = r.pixels().intersect(crop)
+            Desktop.image(id, area, area, (w * 2.0 + 4.0).to_i32())
+        }
+        .Redact => fill(r.pixels(), 0.0, COVER)
+        _ => ()
+    }
+}
+
+@derive(Copy)
+priv struct Preview {
+    moving: Option<u64> = .None
+    delta: Point = Point {}
+}
+
+priv fn covered_pixels(s: Shot, preview: Preview) -> Vec<f64> {
+    let boxes: Vec<f64> = []
+    for i in 0..s.marks.len() {
+        if !(s.marks[i].tool is .Redact) { continue }
+        let r = s.marks[i].bounds()
+        if preview.moving == .Some(i) { r = r.at(r.origin().add(preview.delta)) }
+        let b = r.pixels().intersect(s.crop)
+        if b.w <= 0.0 || b.h <= 0.0 { continue }
+        boxes.push(b.x)
+        boxes.push(b.y)
+        boxes.push(b.w)
+        boxes.push(b.h)
+    }
+    boxes
+}
+
+priv fn sample_color(s: Shot, pos: Point) -> u32 needs { Desktop } {
+    for m in s.marks {
+        if m.tool is .Redact && m.bounds().pixels().inside(pos) { return COVER }
+    }
+    Desktop.sample(s.id,pos.x.to_i32(),pos.y.to_i32())
+}
+
+priv fn protected_source(s: Shot, preview: Preview) -> i32 needs { Desktop } {
+    let boxes = covered_pixels(s, preview)
+    if boxes.is_empty() { return s.id }
+    Desktop.masked(s.id, boxes, COVER)
+}
+
+// Both the native-resolution output and the on-screen preview use this drawing order.
+priv fn draw_shot(s: Shot, preview: Preview) needs { Desktop } {
+    let id = protected_source(s,preview)
+    defer { if id > 0 && id != s.id { Desktop.release(id) } }
+    Desktop.push()
+    Desktop.clip(s.crop, 0.0)
+    if id < 0 { fill(s.crop, 0.0, COVER) }
+    else { Desktop.image(id, s.crop, s.crop, 0) }
+    // Opaque covers always win. A later mosaic must never resample over a cover.
+    for pass in 0..2u64 {
+        for i in 0..s.marks.len() {
+            if (s.marks[i].tool is .Redact) == (pass == 1) {
+                let delta = if preview.moving == .Some(i) { preview.delta } else { Point {} }
+                draw_mark(id, s.crop, s.marks[i], delta)
+            }
+        }
+    }
+    Desktop.pop()
+}
+
+priv fn flatten(s: Shot) -> i32 needs { Desktop } {
+    if s.marks.is_empty() { return Desktop.extract(s.id, s.crop) }
+    let outer = s.crop
+    if Desktop.begin(outer.w.to_i32(), outer.h.to_i32()) < 0 { return -1 }
+    Desktop.transform(-outer.x, -outer.y, 1.0)
+    draw_shot(s, Preview {})
+    Desktop.end()
+}
+
+priv fn hex_color(c: u32) -> str {
+    let rgb: Vec<u8> = [((c >> 16) & 255).to_u8(), ((c >> 8) & 255).to_u8(), (c & 255).to_u8()]
+    "#${std.enc.hex_str_in(rgb, .Upper)}"
+}
+
+test "hex codes keep leading zeroes and ignore alpha" {
+    assert hex_color(0xff00000b) == "#00000B"
+    assert hex_color(0x904facdf) == "#4FACDF"
+}

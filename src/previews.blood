@@ -1,0 +1,116 @@
+namespace bloodshot
+
+// Requests carry stable image handles. Closing a different preview can change its index.
+priv fn preview_index(shots: Vec<Shot>, id: i32) -> Option<u64> {
+    for i in 0..shots.len() {
+        if shots[i].id == id { return .Some(i) }
+    }
+    .None
+}
+
+priv fn fits_session(shots: Vec<Shot>, source: Rect) -> bool {
+    if shots.len() >= 8 { return false }
+    let pixels = source.w * source.h
+    for s in shots { pixels += s.source.w * s.source.h }
+    pixels <= 128000000.0
+}
+
+priv fn refresh_preview(mut s: Shot) -> bool needs { Desktop } {
+    if s.displayed == .Some(s.revision) { return true }
+    let raw = s.crop == s.source && s.marks.is_empty()
+    let image = if raw { s.id } else { flatten(s) }
+    if image <= 0 { return false }
+    defer { if !raw { Desktop.release(image) } }
+    if Desktop.preview(s.id,image) < 0 { return false }
+    s.displayed = .Some(s.revision)
+    true
+}
+
+priv fn open_drawing(mut app: App, index: u64) needs { Desktop } {
+    if index >= app.shots.len() { return }
+    Desktop.present(0)
+    app.active = index
+    app.hidden = false
+    app.editor = Editor { color: app.editor.color, width: app.editor.width }
+    app.ui.notice = ""
+    let s = app.shots[index]
+    Desktop.title("Draw — ${s.title}")
+    Desktop.show(s.crop.w.to_i32(), s.crop.h.to_i32())
+    app.ui.w = Desktop.width(0).to_f64()
+    app.ui.h = Desktop.height(0).to_f64()
+    app.ui.pressed = .Nothing
+    app.ui.focused = -1
+    app.ui.pointer = pt(-1.0, -1.0)
+}
+
+priv fn show_previews(mut app: App) needs { Desktop } {
+    cancel_drag(mut app.editor)
+    // Never display a stale thumbnail of an image that now has a privacy cover.
+    for i in 0..app.shots.len() {
+        if !refresh_preview(mut app.shots[i]) {
+            let reason = message()
+            open_drawing(mut app,i)
+            notify(mut app.ui,reason,true)
+            return
+        }
+    }
+    app.hidden = true
+    app.ui.notice = ""
+    app.ui.targets.clear()
+    app.ui.focused = -1
+    app.ui.pressed = .Nothing
+    Desktop.hide()
+    Desktop.present(1)
+    if app.shots.is_empty() && !app.tray { app.exit = true }
+}
+
+priv fn dismiss(mut app: App, index: u64) needs { Desktop } {
+    if index >= app.shots.len() { return }
+    if app.saving != 0 && app.shots[index].id == app.save_source {
+        notify(mut app.ui,"Wait for the save to finish.",false)
+        return
+    }
+    if app.shots[index].revision != app.shots[index].saved &&
+        Desktop.dialog(4, "Discard your unsaved drawing?") != 1 { return }
+    let shot = app.shots.remove(index) ?? return
+    let _ = Desktop.preview(shot.id,0)
+    Desktop.release(shot.id)
+    if app.active > index || (app.active == app.shots.len() && app.active > 0) { app.active -= 1 }
+    if app.shots.is_empty() && !app.tray { app.exit = true }
+}
+
+priv fn preview_action(mut app: App, action: i32, id: i32) needs { Desktop } {
+    if !app.hidden { return }
+    let .Some(i) = preview_index(app.shots,id) else { return }
+    app.active = i
+    match action {
+        0 => open_drawing(mut app,i)
+        1 => output_action(mut app,.Copy)
+        2 => output_action(mut app,.Save)
+        3 => dismiss(mut app,i)
+        4 => capture(mut app,1)
+        5 => capture(mut app,2)
+        6 => capture(mut app,3)
+        7 => quit(mut app)
+        _ => ()
+    }
+}
+
+test "preview actions follow their image after another item closes" {
+    let shots: Vec<Shot> = [Shot.new(11,"A",100,80),Shot.new(16,"B",50,40),Shot.new(42,"C",80,50)]
+    assert preview_index(shots,16) == .Some(1)
+    let _ = shots.remove(0)?
+    assert preview_index(shots,16) == .Some(0)
+    assert preview_index(shots,11).is_none()
+    assert preview_index(shots,42) == .Some(1)
+}
+
+test "a full preview stack never discards an earlier capture" {
+    let shots: Vec<Shot> = []
+    for i in 0..8u64 {
+        assert fits_session(shots,rect(0.0,0.0,1600.0,1000.0))
+        shots.push(Shot.new(i.to_i32()+1,"A",1600,1000))
+    }
+    assert !fits_session(shots,rect(0.0,0.0,1600.0,1000.0))
+    assert shots[0].id == 1
+}

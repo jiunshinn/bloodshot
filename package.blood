@@ -1,0 +1,18 @@
+Package {
+    name: "bloodshot"
+    version: "0.2.0"
+    toolchain: "0.0.28"
+    src: "src"
+    entry: "bloodshot.main"
+    caps: [.Env, .Stdio]
+    windows: Windows {
+        product: "Bloodshot"
+        description: "Local screenshot capture and drawing"
+        icon: "assets/logo.ico"
+    }
+    ffi: Ffi {
+        symbols: ["sl_*"]
+        common: Link { c_sources: ["native/load.c"] }
+        linux: Link { libs: ["dl"] }
+    }
+}

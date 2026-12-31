@@ -1,0 +1,68 @@
+namespace bloodshot
+
+@repr(C) @derive(Copy)
+priv struct Event {
+    kind: i32 = 0
+    key: i32 = 0
+    mods: i32 = 0
+    data: i32 = 0
+    x: f64 = 0.0
+    y: f64 = 0.0
+    delta: f64 = 0.0
+}
+
+// These bindings stay on the main thread. No pointer crosses an event boundary.
+priv extern service Desktop {
+    fn connect() -> i32 = "sl_connect"
+    fn open(batch: i32) -> i32 = "sl_open"
+    fn stop() = "sl_stop"
+    fn show(width: i32, height: i32) = "sl_show"
+    fn forward(kind: i32, delay: i32, corner: i32, flags: i32) -> i32 = "sl_forward"
+    fn attach(kind: i32, delay: i32, corner: i32, flags: i32) -> i32 = "sl_attach"
+    fn preview(source: i32, pixels: i32) -> i32 = "sl_preview"
+    fn present(visible: i32) = "sl_present"
+    fn status(text: [u8], error: i32) = "sl_status"
+    fn hide() = "sl_hide"
+    fn tray(labels: [u8]) -> i32 = "sl_tray"
+    fn title(s: [u8]) = "sl_title"
+    fn next(mut ev: Event) = "sl_next"
+    fn wake(ms: i32) = "sl_wake"
+    fn cursor(shape: i32, hint: [u8]) = "sl_cursor"
+    fn read(mut bytes: [u8]) -> u64 = "sl_read"
+    fn dialog(mode: i32, initial: [u8]) -> i32 = "sl_dialog"
+    fn load(path: [u8]) -> i32 = "sl_load"
+    fn capture(mode: i32, ms: i32) -> i32 = "sl_capture"
+    fn width(id: i32) -> i32 = "sl_width"
+    fn height(id: i32) -> i32 = "sl_height"
+    fn extract(id: i32, area: Rect) -> i32 = "sl_extract"
+    fn masked(id: i32, boxes: [f64], color: u32) -> i32 = "sl_masked"
+    fn release(id: i32) = "sl_release"
+    fn sample(id: i32, x: i32, y: i32) -> u32 = "sl_sample"
+    fn pixels(id: i32, area: Rect, mut out: [u32]) -> i32 = "sl_pixels"
+    fn begin(w: i32, h: i32) -> i32 = "sl_begin"
+    fn end() -> i32 = "sl_end"
+    fn snapshot(area: Rect) = "sl_snapshot"
+    fn restore(area: Rect) -> i32 = "sl_restore"
+    fn push() = "sl_push"
+    fn pop() = "sl_pop"
+    fn transform(x: f64, y: f64, scale: f64) = "sl_transform"
+    fn clip(area: Rect, radius: f64) = "sl_clip"
+    fn rect(area: Rect, radius: f64, fill: u32, pen: u32, width: f64) = "sl_rect"
+    fn ellipse(area: Rect, fill: u32, pen: u32, width: f64) = "sl_ellipse"
+    fn line(x: f64, y: f64, u: f64, v: f64, color: u32, width: f64) = "sl_line"
+    fn path(points: [f64], color: u32, width: f64, closed: i32) = "sl_path"
+    fn text(area: Rect, s: [u8], px: f64, weight: i32, color: u32, align: i32) = "sl_text"
+    fn measure(s: [u8], px: f64, weight: i32) -> f64 = "sl_measure"
+    fn icon(area: Rect, name: [u8], color: u32) = "sl_icon"
+    fn image(id: i32, dst: Rect, src: Rect, block: i32) = "sl_image"
+    fn output(id: i32, mode: i32, path: [u8], w: i32, h: i32) -> i32 = "sl_output"
+    fn clipboard(s: [u8]) = "sl_clipboard"
+    fn color(rgb: u32) -> u32 = "sl_color"
+    fn menu(labels: [u8], x: f64, y: f64, mut selection: i32) = "sl_menu"
+}
+
+priv fn message() -> str needs { Desktop } {
+    let data = Vec.filled(65536, 0u8)
+    let length = Desktop.read(mut data)
+    std.text.from_utf8_slice(data[0..length]) ?? ""
+}

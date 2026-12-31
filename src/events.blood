@@ -1,0 +1,150 @@
+namespace bloodshot
+
+priv struct App {
+    shots: Vec<Shot>
+    active: u64 = 0
+    editor: Editor = Editor {}
+    cache: CanvasCache = CanvasCache {}
+    ui: Surface = Surface {}
+    saving: i32 = 0
+    save_source: i32 = 0
+    save_revision: u64 = 0
+    reading: bool = false
+    tray: bool = false
+    hidden: bool = false
+    copy_next: bool = false
+    exit: bool = false
+}
+
+priv fn repaint(mut app: App) needs { Desktop } {
+    if app.hidden { return }
+    if Desktop.begin(0,0) < 0 { return }
+    app.ui.targets.clear()
+    let canvas = canvas_area(app.ui)
+    if app.editor.fit { fit_image(mut app.editor, app.shots[app.active], canvas) }
+    paint_canvas(canvas,app.shots[app.active],app.editor,mut app.cache)
+    header(mut app.ui,app.shots[app.active],app.editor)
+    palette(mut app.ui,app.shots[app.active],app.editor)
+    feedback(app.ui)
+    let _ = Desktop.end()
+}
+
+// Only the revision sent to the worker is saved. Keep any later changes dirty.
+priv fn saved(mut app: App, token: i32) {
+    if token != app.saving { return }
+    for shot in mut app.shots {
+        if shot.id == app.save_source { shot.saved = app.save_revision }
+    }
+    app.saving = 0
+}
+
+priv fn dispatch(mut app: App, ev: Event) -> bool needs { Desktop } {
+    // A delayed click from a hidden drawing window must never touch a new shot.
+    if app.hidden && (ev.kind <= 8 || ev.kind == 10 || ev.kind == 14) { return false }
+    match ev.kind {
+        1 => {
+            if ev.data == 0 && app.ui.w == ev.x && app.ui.h == ev.y { return false }
+            app.ui.w = ev.x
+            app.ui.h = ev.y
+        }
+        2 | 3 | 4 | 6 | 10 => return pointer_input(mut app,ev)
+        5 => return key_input(mut app,ev.key,ev.mods)
+        7 => show_previews(mut app)
+        8 => {
+            if app.ui.notice.is_empty() { return false }
+            app.ui.notice = ""
+        }
+        9 => {
+            let file = message()
+            cancel_drag(mut app.editor)
+            if !file.is_empty() { receive(mut app, Desktop.load(file),0) }
+        }
+        11 => {
+            saved(mut app,ev.key)
+            notify(mut app.ui,"Saved ${message()}",false)
+        }
+        12 => {
+            if ev.key == 0 { app.reading = false }
+            else if ev.key == app.saving { app.saving = 0 }
+            notify(mut app.ui,message(),true)
+        }
+        13 => {
+            app.reading = false
+            let value = message()
+            if Desktop.dialog(5,value) == 1 { notify(mut app.ui,"Text copied",false) }
+        }
+        14 => {
+            app.ui.pointer = pt(-1.0,-1.0)
+            app.editor.cursor = app.ui.pointer
+        }
+        16 => {
+            cancel_drag(mut app.editor)
+            if ev.key >= 0 && ev.key < 3 { capture(mut app,ev.key+1) }
+            else if ev.key == 3 { show_previews(mut app) }
+            else if ev.key == 4 { quit(mut app) }
+        }
+        17 => quit(mut app)
+        18 => app.exit = true
+        19 => preview_action(mut app,ev.key,ev.data)
+        20 => requested(mut app,ev)
+        _ => return false
+    }
+    true
+}
+
+// Another invocation can ask the running instance to capture. No pixels or paths
+// leave the process. The same app owns and hides all preceding previews.
+priv fn requested(mut app: App, ev: Event) needs { Desktop } {
+    if (ev.mods & 2) != 0 && !app.tray { toggle_tray(mut app) }
+    if (ev.mods & 3) == 3 { app.copy_next = true }
+    if ev.key == 0 { show_previews(mut app); return }
+    let delay = app.ui.delay
+    let copy = app.copy_next
+    app.ui.delay = ev.data
+    app.copy_next = copy || (ev.mods & 1) != 0
+    let count = app.shots.len()
+    cancel_drag(mut app.editor)
+    if ev.key == 4 { receive(mut app, Desktop.load(":/coast.svg"),0) }
+    else { capture(mut app,ev.key) }
+    if ev.key == 4 && app.shots.len() > count && app.copy_next { output_action(mut app,.Copy) }
+    app.ui.delay = delay
+    app.copy_next = copy
+}
+
+priv fn run_desktop(move shots: Vec<Shot>, o: Options) -> u8 needs { Desktop } {
+    let app = App { shots: move shots, reading: o.ocr, copy_next: o.copy && o.tray, hidden: true }
+    app.ui.delay = o.delay.to_i32()
+    if o.tray { toggle_tray(mut app) }
+    if app.shots.is_empty() && !app.tray {
+        // A desktop without a tray can still start a capture immediately.
+        capture(mut app,1)
+        if app.shots.is_empty() { return 2 }
+    } else if o.edit && !app.shots.is_empty() { open_drawing(mut app,0) }
+    else { show_previews(mut app) }
+    if o.copy && !app.shots.is_empty() { notify(mut app.ui,"Image copied",false) }
+    if o.ocr { notify(mut app.ui,"Reading text on this device…",false) }
+    repaint(mut app)
+    let event = Event {}
+    while !app.exit {
+        Desktop.next(mut event)
+        let redraw = dispatch(mut app,event)
+        if event.kind == 2 && event.data == 1 { continue }
+        if !app.exit && !app.hidden {
+            if redraw { repaint(mut app) }
+            cursor_shape(app)
+        }
+    }
+    0
+}
+
+test "edits made during file export stay unsaved" {
+    let shot = Shot.new(5,"A",256,256)
+    shot.edit(.Crop(rect(10.0,10.0,100.0,100.0)))
+    let app = App { shots: [move shot], saving: 10, save_source: 5, save_revision: 1 }
+    app.shots[0].edit(.OutputWidth(32))
+    saved(mut app, 9)
+    assert app.shots[0].saved == 0
+    saved(mut app, 10)
+    assert app.shots[0].saved == 1
+    assert app.shots[0].revision == 2
+}
